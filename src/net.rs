@@ -3,9 +3,9 @@
 //! Windows' web cache; what is kept, the callers keep in the data folder.
 
 use windows::Foundation::Uri;
-use windows::Storage::Streams::{DataReader, InputStreamOptions, UnicodeEncoding};
+use windows::Storage::Streams::{DataReader, InputStreamOptions};
 use windows::Web::Http::Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior, HttpCookieUsageBehavior};
-use windows::Web::Http::{HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage, HttpResponseMessage, HttpStringContent};
+use windows::Web::Http::{HttpClient, HttpCompletionOption, HttpResponseMessage};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::{HSTRING, Result};
 
@@ -43,24 +43,6 @@ impl Net {
         let Some(resp) = self.get(url)? else { return Ok(None) };
         let body = resp.Content()?.ReadAsStringAsync()?.join()?;
         Ok(serde_json::from_str(&body.to_string_lossy()).ok())
-    }
-
-    /// Sends a JSON POST request and returns `(http_status, body_text)`.
-    pub fn post_json(&self, url: &str, bearer: Option<&str>, body: &serde_json::Value) -> Result<(u16, String)> {
-        let req = HttpRequestMessage::Create(&HttpMethod::Post()?, &Uri::CreateUri(&HSTRING::from(url))?)?;
-        if let Some(tok) = bearer {
-            req.Headers()?.TryAppendWithoutValidation(&HSTRING::from("Authorization"), &HSTRING::from(format!("Bearer {tok}")))?;
-        }
-        let content = HttpStringContent::CreateFromStringWithEncodingAndMediaType(
-            &HSTRING::from(body.to_string()),
-            UnicodeEncoding::Utf8,
-            &HSTRING::from("application/json"),
-        )?;
-        req.SetContent(&content)?;
-        let resp = self.0.SendRequestAsync(&req)?.join()?;
-        let status = resp.StatusCode()?.0 as u16;
-        let text = resp.Content()?.ReadAsStringAsync()?.join()?.to_string_lossy();
-        Ok((status, text))
     }
 
     pub fn bytes(&self, url: &str) -> Result<Option<Vec<u8>>> {

@@ -1,7 +1,6 @@
 //! The AI tab: the well-known assistants, a click away. They open in the
 //! user's browser; the app itself sends them nothing.
 
-pub mod chat;
 pub mod panel;
 
 use crate::ui::brand::Brand;

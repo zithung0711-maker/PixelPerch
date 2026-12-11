@@ -24,8 +24,8 @@ pub enum Action {
     Tool(crate::tools::panel::ToolAction),
     Shelf(crate::shelf::panel::ShelfAction),
     Time(crate::screentime::panel::TimeAction),
-    /// Actions in the AI tab (Gemini, DeepSeek, or quick links).
-    Ai(crate::ai::panel::AiAction),
+    /// Opens an assistant from the AI tab.
+    Ai(usize),
     /// One of the places the empty Music tab offers.
     Listen(usize),
     /// The music panel's volume bar (a drag region).

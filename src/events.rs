@@ -85,8 +85,6 @@ pub enum AppEvent {
     OpenControls,
     /// Found by the Search tab's background threads.
     Search(crate::search::News),
-    /// Answer from the AI tab's Gemini / DeepSeek chat.
-    Ai(crate::ai::chat::Reply),
     /// A file was loaded for the preview.
     Preview(crate::preview::News),
     /// For the Tools tab.
