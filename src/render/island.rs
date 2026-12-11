@@ -20,8 +20,9 @@ use windows::Graphics::SizeInt32;
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    AnimationIterationBehavior, CompositionBatchTypes, CompositionBrush, CompositionColorBrush, CompositionDrawingSurface, CompositionPropertySet,
-    CompositionRoundedRectangleGeometry, CompositionStretch, Compositor, ContainerVisual, SpriteVisual, Vector2KeyFrameAnimation, Vector3KeyFrameAnimation,
+    AnimationIterationBehavior, CompositionBatchTypes, CompositionBrush, CompositionColorBrush, CompositionDrawingSurface,
+    CompositionMappingMode, CompositionPropertySet, CompositionRoundedRectangleGeometry, CompositionSpriteShape, CompositionStretch,
+    Compositor, ContainerVisual, ShapeVisual, SpriteVisual, Vector2KeyFrameAnimation, Vector3KeyFrameAnimation,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -33,7 +34,11 @@ use crate::events::WM_APP_ANIM_DONE;
 use crate::render::device::RenderDevice;
 use crate::render::shoulder::{Edge, Shoulders, body_clip};
 
-/// Spring feel: slightly under-damped, quick.
+/// Spring feel: organic iPhone Dynamic Island bloom on expand, crisp settle on shrink.
+const SPRING_EXPAND_DAMPING: f32 = 0.72;
+const SPRING_EXPAND_PERIOD_100NS: i64 = 600_000; // 60 ms
+const SPRING_SHRINK_DAMPING: f32 = 0.82;
+const SPRING_SHRINK_PERIOD_100NS: i64 = 500_000; // 50 ms
 const SPRING_DAMPING: f32 = 0.82;
 const SPRING_PERIOD_100NS: i64 = 450_000; // 45 ms
 
@@ -44,6 +49,12 @@ pub struct IslandVisual {
     geometry: CompositionRoundedRectangleGeometry,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
+    /// Subtle top-down specular sheen for iPhone-like Liquid Glass.
+    sheen: SpriteVisual,
+    /// Luminous diagonal glass rim synchronized with `geometry`.
+    rim: ShapeVisual,
+    glass_on: bool,
+    hover_pulsed: bool,
     content: SpriteVisual,
     /// The glass highlight under the hovered taskbar icon.
     hl: SpriteVisual,
@@ -115,24 +126,56 @@ fn at_once3(c: &Compositor, v: Vector3) -> Result<Vector3KeyFrameAnimation> {
 }
 
 /// A spring's period, `pace` times the usual.
-fn period(pace: f32) -> TimeSpan {
-    TimeSpan { duration: (SPRING_PERIOD_100NS as f32 * pace) as i64 }
+fn period(base_100ns: i64, pace: f32) -> TimeSpan {
+    TimeSpan { duration: (base_100ns as f32 * pace) as i64 }
+}
+
+fn spring2_with(c: &Compositor, damping: f32, period_100ns: i64, pace: f32, v: Vector2) -> Result<windows::UI::Composition::SpringVector2NaturalMotionAnimation> {
+    let a = c.CreateSpringVector2Animation()?;
+    a.SetFinalValue(&IReference::from(v))?;
+    a.SetDampingRatio(damping)?;
+    a.SetPeriod(period(period_100ns, pace))?;
+    Ok(a)
+}
+
+fn spring3_with(c: &Compositor, damping: f32, period_100ns: i64, pace: f32, v: Vector3) -> Result<windows::UI::Composition::SpringVector3NaturalMotionAnimation> {
+    let a = c.CreateSpringVector3Animation()?;
+    a.SetFinalValue(&IReference::from(v))?;
+    a.SetDampingRatio(damping)?;
+    a.SetPeriod(period(period_100ns, pace))?;
+    Ok(a)
 }
 
 fn spring2(c: &windows::UI::Composition::Compositor, pace: f32, v: Vector2) -> Result<windows::UI::Composition::SpringVector2NaturalMotionAnimation> {
-    let a = c.CreateSpringVector2Animation()?;
-    a.SetFinalValue(&IReference::from(v))?;
-    a.SetDampingRatio(SPRING_DAMPING)?;
-    a.SetPeriod(period(pace))?;
-    Ok(a)
+    spring2_with(c, SPRING_DAMPING, SPRING_PERIOD_100NS, pace, v)
 }
 
 fn spring3(c: &windows::UI::Composition::Compositor, pace: f32, v: Vector3) -> Result<windows::UI::Composition::SpringVector3NaturalMotionAnimation> {
-    let a = c.CreateSpringVector3Animation()?;
-    a.SetFinalValue(&IReference::from(v))?;
-    a.SetDampingRatio(SPRING_DAMPING)?;
-    a.SetPeriod(period(pace))?;
-    Ok(a)
+    spring3_with(c, SPRING_DAMPING, SPRING_PERIOD_100NS, pace, v)
+}
+
+fn build_sheen_brush(c: &Compositor) -> Result<CompositionBrush> {
+    let b = c.CreateLinearGradientBrush()?;
+    b.SetMappingMode(CompositionMappingMode::Relative)?;
+    b.SetStartPoint(Vector2 { x: 0.0, y: 0.0 })?;
+    b.SetEndPoint(Vector2 { x: 0.0, y: 1.0 })?;
+    let stops = b.ColorStops()?;
+    for (off, a) in [(0.0, 0x26), (0.28, 0x09), (0.62, 0x00), (1.0, 0x0A)] {
+        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(off, Color { A: a, R: 255, G: 255, B: 255 })?)?;
+    }
+    b.cast()
+}
+
+fn build_rim_brush(c: &Compositor) -> Result<CompositionBrush> {
+    let b = c.CreateLinearGradientBrush()?;
+    b.SetMappingMode(CompositionMappingMode::Relative)?;
+    b.SetStartPoint(Vector2 { x: 0.0, y: 0.0 })?;
+    b.SetEndPoint(Vector2 { x: 1.0, y: 1.0 })?;
+    let stops = b.ColorStops()?;
+    for (off, a) in [(0.0, 0x62), (0.45, 0x1A), (1.0, 0x30)] {
+        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(off, Color { A: a, R: 255, G: 255, B: 255 })?)?;
+    }
+    b.cast()
 }
 
 fn fade(c: &windows::UI::Composition::Compositor, pace: f32, to: f32, ms: i64) -> Result<windows::UI::Composition::ScalarKeyFrameAnimation> {
@@ -173,6 +216,17 @@ impl IslandVisual {
         backdrop.SetRelativeSizeAdjustment(full)?;
         let tint = c.CreateSpriteVisual()?;
         tint.SetRelativeSizeAdjustment(full)?;
+        let sheen = c.CreateSpriteVisual()?;
+        sheen.SetRelativeSizeAdjustment(full)?;
+        sheen.SetBrush(&build_sheen_brush(c)?)?;
+        sheen.SetIsVisible(false)?;
+        let rim = c.CreateShapeVisual()?;
+        rim.SetRelativeSizeAdjustment(full)?;
+        rim.SetIsVisible(false)?;
+        let rim_shape: CompositionSpriteShape = c.CreateSpriteShapeWithGeometry(&geometry)?;
+        rim_shape.SetStrokeThickness(1.35)?;
+        rim_shape.SetStrokeBrush(&build_rim_brush(c)?)?;
+        rim.Shapes()?.Append(&rim_shape)?;
         let content = c.CreateSpriteVisual()?;
         let hl_layer = c.CreateContainerVisual()?;
         let hl = c.CreateSpriteVisual()?;
@@ -187,11 +241,13 @@ impl IslandVisual {
         let kids = island.Children()?;
         kids.InsertAtTop(&backdrop)?;
         kids.InsertAtTop(&tint)?;
+        kids.InsertAtTop(&sheen)?;
         kids.InsertAtTop(&hl_layer)?;
         kids.InsertAtTop(&content)?;
         let bars = c.CreateContainerVisual()?;
         bars.SetIsVisible(false)?;
         kids.InsertAtTop(&bars)?;
+        kids.InsertAtTop(&rim)?;
 
         let surface = dev.create_surface(1.0, 1.0)?;
         let brush = c.CreateSurfaceBrushWithSurface(&surface)?;
@@ -218,6 +274,10 @@ impl IslandVisual {
             geometry,
             backdrop,
             tint,
+            sheen,
+            rim,
+            glass_on: false,
+            hover_pulsed: false,
             content,
             hl,
             hl_geo,
@@ -261,8 +321,15 @@ impl IslandVisual {
         self.pace = pace.clamp(0.25, 4.0);
     }
 
+    fn update_glass_chrome(&self) -> Result<()> {
+        let show = self.glass_on && self.shape_size.y >= 12.0;
+        self.sheen.SetIsVisible(show)?;
+        self.rim.SetIsVisible(show)
+    }
+
     pub fn set_theme(&mut self, t: &Theme) -> Result<()> {
         let c = &self.dev_compositor;
+        self.glass_on = matches!(t.backdrop, Backdrop::Glass);
         match t.backdrop {
             // Transparency effects off: Windows would paint the blur as a flat
             // colour, so show the desktop through a denser tint instead.
@@ -286,7 +353,7 @@ impl IslandVisual {
                 self.shoulders.set_brushes(&back, None)?;
             }
         }
-        Ok(())
+        self.update_glass_chrome()
     }
 
     /// Shows or hides the whole island (fullscreen apps, tray "Pause").
@@ -315,7 +382,10 @@ impl IslandVisual {
                 self.anchor.InsertVector3(&HSTRING::from("at"), off3)?;
             }
         }
+        let grows = size.x * size.y >= self.shape_size.x * self.shape_size.y;
         self.shape_size = size;
+        self.update_glass_chrome()?;
+        let _ = self.set_hover_pulse(false);
         let c = &self.dev_compositor;
         if !animate {
             self.island.SetSize(size)?;
@@ -330,12 +400,17 @@ impl IslandVisual {
             return self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &at_once2(c, r)?);
         }
 
+        let (damping, period_100ns) = if grows {
+            (SPRING_EXPAND_DAMPING, SPRING_EXPAND_PERIOD_100NS)
+        } else {
+            (SPRING_SHRINK_DAMPING, SPRING_SHRINK_PERIOD_100NS)
+        };
         let batch = c.CreateScopedBatch(CompositionBatchTypes::Animation)?;
-        self.island.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, size)?)?;
-        self.island.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, off3)?)?;
-        self.geometry.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, geo_size)?)?;
-        self.geometry.StartAnimation(&HSTRING::from("Offset"), &spring2(c, self.pace, geo_off)?)?;
-        self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &spring2(c, self.pace, r)?)?;
+        self.island.StartAnimation(&HSTRING::from("Size"), &spring2_with(c, damping, period_100ns, self.pace, size)?)?;
+        self.island.StartAnimation(&HSTRING::from("Offset"), &spring3_with(c, damping, period_100ns, self.pace, off3)?)?;
+        self.geometry.StartAnimation(&HSTRING::from("Size"), &spring2_with(c, damping, period_100ns, self.pace, geo_size)?)?;
+        self.geometry.StartAnimation(&HSTRING::from("Offset"), &spring2_with(c, damping, period_100ns, self.pace, geo_off)?)?;
+        self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &spring2_with(c, damping, period_100ns, self.pace, r)?)?;
         batch.End()?;
 
         let hwnd = self.hwnd;
@@ -443,6 +518,48 @@ impl IslandVisual {
         a.SetDuration(TimeSpan { duration: duration_ms * 10_000 })?;
         a.SetDelayTime(TimeSpan { duration: delay_ms * 10_000 })?;
         self.content.StartAnimation(&HSTRING::from("Opacity"), &a)
+    }
+
+    /// Organic Dynamic Island content bloom: pairs opacity fade with subtle scale spring.
+    pub fn bloom_content(&self, open: bool, duration_ms: i64, delay_ms: i64) -> Result<()> {
+        let c = &self.dev_compositor;
+        self.content.SetCenterPoint(Vector3 { x: self.surface_size.0 as f32 / 2.0, y: 0.0, z: 0.0 })?;
+        if open {
+            self.content.SetScale(Vector3 { x: 0.94, y: 0.94, z: 1.0 })?;
+            self.content.StartAnimation(
+                &HSTRING::from("Scale"),
+                &spring3_with(c, 0.78, 520_000, self.pace, Vector3 { x: 1.0, y: 1.0, z: 1.0 })?,
+            )?;
+            self.fade_content(1.0, duration_ms, delay_ms)
+        } else {
+            self.content.StartAnimation(
+                &HSTRING::from("Scale"),
+                &spring3_with(c, 0.85, 420_000, self.pace, Vector3 { x: 0.96, y: 0.96, z: 1.0 })?,
+            )?;
+            self.fade_content(0.0, duration_ms, delay_ms)
+        }
+    }
+
+    /// Resets content scale back to 1:1 after a shrink settles.
+    pub fn reset_content_scale(&self) -> Result<()> {
+        self.content.StopAnimation(&HSTRING::from("Scale"))?;
+        self.content.SetScale(Vector3 { x: 1.0, y: 1.0, z: 1.0 })
+    }
+
+    /// Subtle elastic hover anticipation pulse on the closed pill.
+    pub fn set_hover_pulse(&mut self, on: bool) -> Result<()> {
+        if on == self.hover_pulsed {
+            return Ok(());
+        }
+        self.hover_pulsed = on;
+        let c = &self.dev_compositor;
+        self.island.SetCenterPoint(Vector3 { x: self.shape_size.x / 2.0, y: self.shape_size.y / 2.0, z: 0.0 })?;
+        let target = if on {
+            Vector3 { x: 1.035, y: 1.035, z: 1.0 }
+        } else {
+            Vector3 { x: 1.0, y: 1.0, z: 1.0 }
+        };
+        self.island.StartAnimation(&HSTRING::from("Scale"), &spring3_with(c, 0.72, 480_000, self.pace, target)?)
     }
 
     /// Shows animated equaliser bars at `(x, y)` (physical px, island-relative),

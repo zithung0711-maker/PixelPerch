@@ -638,7 +638,7 @@ impl App {
                 return;
             }
             self.redraw();
-            let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
+            let _ = self.visual.bloom_content(true, FADE_IN_MS, FADE_IN_DELAY_MS);
         } else {
             self.redraw();
         }
@@ -652,7 +652,7 @@ impl App {
 
     /// Back to the closed island from a popup.
     fn close_popup(&mut self) {
-        let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
+        let _ = self.visual.bloom_content(false, FADE_OUT_MS, 0);
         if let Err(e) = self.place(self.rest_size(), true) {
             log::debug(&format!("popup close failed: {e}"));
         }
@@ -749,6 +749,7 @@ impl App {
             log::debug(&format!("content settle failed: {e}"));
         }
         if self.size != SizeClass::Expanded {
+            let _ = self.visual.reset_content_scale();
             self.redraw();
             let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);
             if !self.size.is_popup() {
@@ -916,7 +917,7 @@ impl App {
         self.with_active(|p, ctx| p.on_open(ctx));
         self.redraw();
         self.look_at_wallpaper(false);
-        let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
+        let _ = self.visual.bloom_content(true, FADE_IN_MS, FADE_IN_DELAY_MS);
     }
 
     fn collapse(&mut self) {
@@ -933,7 +934,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
         }
-        let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
+        let _ = self.visual.bloom_content(false, FADE_OUT_MS, 0);
         self.with_active(|p, ctx| p.on_close(ctx));
         if let Err(e) = self.place(self.rest_size(), true) {
             log::debug(&format!("collapse failed: {e}"));
@@ -1346,12 +1347,14 @@ impl App {
             return;
         }
         if self.dwell.update(inside, now, delay) {
+            let _ = self.visual.set_hover_pulse(false);
             self.pick_first_tab();
             let ids: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
             self.active = tab_on_open(self.popups.current(now), &ids, self.active);
             self.expand();
             return;
         }
+        let _ = self.visual.set_hover_pulse(inside && matches!(self.size, SizeClass::Collapsed | SizeClass::Idle));
         if !self.waiting.is_empty() {
             self.show_waiting();
         }
