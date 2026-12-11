@@ -992,10 +992,12 @@ impl App {
         if idx == self.active {
             return;
         }
+        let dir = if idx > self.active { 1.0 } else { -1.0 };
         self.with_active(|p, ctx| p.on_close(ctx));
         self.active = idx;
         self.with_active(|p, ctx| p.on_open(ctx));
         self.redraw();
+        let _ = self.visual.slide_content(dir);
     }
 
     /// A mouse message's point, from the island's top-left (pixels).
@@ -1111,6 +1113,7 @@ impl App {
             | AppEvent::Wallpaper(_)
             | AppEvent::DailyWallpaper
             | AppEvent::Search(_)
+            | AppEvent::Ai(_)
             | AppEvent::TaskSample(_)
             | AppEvent::ClipboardChanged
             | AppEvent::Notifications(_)

@@ -261,10 +261,14 @@ impl IslandVisual {
         let shoulders = Shoulders::new(c, &dev.d2d_factory, &root, &island)?;
         let anchor = c.CreatePropertySet()?;
         anchor.InsertVector3(&HSTRING::from("at"), Vector3::default())?;
+        anchor.InsertScalar(&HSTRING::from("slide"), 0.0)?;
         let pin = c.CreateExpressionAnimationWithExpression(&HSTRING::from("anchor.at - island.Offset"))?;
         pin.SetReferenceParameter(&HSTRING::from("island"), &island)?;
         pin.SetReferenceParameter(&HSTRING::from("anchor"), &anchor)?;
-        content.StartAnimation(&HSTRING::from("Offset"), &pin)?;
+        let pin_slide = c.CreateExpressionAnimationWithExpression(&HSTRING::from("anchor.at - island.Offset + Vector3(anchor.slide, 0, 0)"))?;
+        pin_slide.SetReferenceParameter(&HSTRING::from("island"), &island)?;
+        pin_slide.SetReferenceParameter(&HSTRING::from("anchor"), &anchor)?;
+        content.StartAnimation(&HSTRING::from("Offset"), &pin_slide)?;
         hl_layer.StartAnimation(&HSTRING::from("Offset"), &pin)?;
 
         Ok(Self {
@@ -544,6 +548,20 @@ impl IslandVisual {
     pub fn reset_content_scale(&self) -> Result<()> {
         self.content.StopAnimation(&HSTRING::from("Scale"))?;
         self.content.SetScale(Vector3 { x: 1.0, y: 1.0, z: 1.0 })
+    }
+
+    /// Directional spring slide + fade when switching between tabs (`dir`: +1 right, -1 left).
+    pub fn slide_content(&self, dir: f32) -> Result<()> {
+        let c = &self.dev_compositor;
+        let a = c.CreateSpringScalarAnimation()?;
+        a.SetInitialValue(&IReference::from(dir * 26.0))?;
+        a.SetFinalValue(&IReference::from(0.0f32))?;
+        a.SetDampingRatio(0.80)?;
+        a.SetPeriod(period(480_000, self.pace))?;
+        self.anchor.StartAnimation(&HSTRING::from("slide"), &a)?;
+        self.content.StopAnimation(&HSTRING::from("Opacity"))?;
+        self.content.SetOpacity(0.35)?;
+        self.fade_content(1.0, 130, 0)
     }
 
     /// Subtle elastic hover anticipation pulse on the closed pill.
