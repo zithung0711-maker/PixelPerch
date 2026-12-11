@@ -56,6 +56,7 @@ pub struct IslandVisual {
     glass_on: bool,
     hover_pulsed: bool,
     content: SpriteVisual,
+    body: SpriteVisual,
     /// The glass highlight under the hovered taskbar icon.
     hl: SpriteVisual,
     hl_geo: CompositionRoundedRectangleGeometry,
@@ -63,6 +64,8 @@ pub struct IslandVisual {
     hl_on: bool,
     surface: CompositionDrawingSurface,
     surface_size: (u32, u32),
+    body_surface: CompositionDrawingSurface,
+    body_surface_size: (u32, u32),
     /// Equaliser bars shown on the closed island while music plays; animated
     /// by the compositor so the app does no per-frame work.
     bars: ContainerVisual,
@@ -228,6 +231,8 @@ impl IslandVisual {
         rim_shape.SetStrokeBrush(&build_rim_brush(c)?)?;
         rim.Shapes()?.Append(&rim_shape)?;
         let content = c.CreateSpriteVisual()?;
+        let body = c.CreateSpriteVisual()?;
+        body.SetIsVisible(false)?;
         let hl_layer = c.CreateContainerVisual()?;
         let hl = c.CreateSpriteVisual()?;
         hl.SetOpacity(0.0)?;
@@ -244,17 +249,16 @@ impl IslandVisual {
         kids.InsertAtTop(&sheen)?;
         kids.InsertAtTop(&hl_layer)?;
         kids.InsertAtTop(&content)?;
+        kids.InsertAtTop(&body)?;
         let bars = c.CreateContainerVisual()?;
         bars.SetIsVisible(false)?;
         kids.InsertAtTop(&bars)?;
         kids.InsertAtTop(&rim)?;
 
         let surface = dev.create_surface(1.0, 1.0)?;
-        let brush = c.CreateSurfaceBrushWithSurface(&surface)?;
-        brush.SetStretch(CompositionStretch::None)?;
-        brush.SetHorizontalAlignmentRatio(0.0)?;
-        brush.SetVerticalAlignmentRatio(0.0)?;
-        content.SetBrush(&brush)?;
+        bind_surface(c, &content, &surface)?;
+        let body_surface = dev.create_surface(1.0, 1.0)?;
+        bind_surface(c, &body, &body_surface)?;
 
         // Keep the content where the island is going while the island's
         // offset animates, so the clip reveals/hides it instead of sliding it.
@@ -262,13 +266,15 @@ impl IslandVisual {
         let anchor = c.CreatePropertySet()?;
         anchor.InsertVector3(&HSTRING::from("at"), Vector3::default())?;
         anchor.InsertScalar(&HSTRING::from("slide"), 0.0)?;
+        anchor.InsertScalar(&HSTRING::from("body_y"), 0.0)?;
         let pin = c.CreateExpressionAnimationWithExpression(&HSTRING::from("anchor.at - island.Offset"))?;
         pin.SetReferenceParameter(&HSTRING::from("island"), &island)?;
         pin.SetReferenceParameter(&HSTRING::from("anchor"), &anchor)?;
-        let pin_slide = c.CreateExpressionAnimationWithExpression(&HSTRING::from("anchor.at - island.Offset + Vector3(anchor.slide, 0, 0)"))?;
-        pin_slide.SetReferenceParameter(&HSTRING::from("island"), &island)?;
-        pin_slide.SetReferenceParameter(&HSTRING::from("anchor"), &anchor)?;
-        content.StartAnimation(&HSTRING::from("Offset"), &pin_slide)?;
+        let pin_body = c.CreateExpressionAnimationWithExpression(&HSTRING::from("anchor.at - island.Offset + Vector3(anchor.slide, anchor.body_y, 0)"))?;
+        pin_body.SetReferenceParameter(&HSTRING::from("island"), &island)?;
+        pin_body.SetReferenceParameter(&HSTRING::from("anchor"), &anchor)?;
+        content.StartAnimation(&HSTRING::from("Offset"), &pin)?;
+        body.StartAnimation(&HSTRING::from("Offset"), &pin_body)?;
         hl_layer.StartAnimation(&HSTRING::from("Offset"), &pin)?;
 
         Ok(Self {
@@ -283,12 +289,15 @@ impl IslandVisual {
             glass_on: false,
             hover_pulsed: false,
             content,
+            body,
             hl,
             hl_geo,
             hl_brush: None,
             hl_on: false,
             surface,
             surface_size: (1, 1),
+            body_surface,
+            body_surface_size: (1, 1),
             bars,
             bar_sprites: Vec::new(),
             bar_brush: None,
@@ -509,59 +518,82 @@ impl IslandVisual {
         }
     }
 
+    /// Shows or hides the separate tab body layer below the tab bar.
+    pub fn set_body_visible(&self, on: bool) -> Result<()> {
+        self.body.SetIsVisible(on)
+    }
+
+    /// Sets the vertical offset (physical px) of the tab body layer relative to `anchor.at`.
+    pub fn set_body_y(&self, y: f32) -> Result<()> {
+        self.anchor.InsertScalar(&HSTRING::from("body_y"), y)
+    }
+
     /// Sets the content layer's opacity at once (stops any running fade).
     pub fn set_content_opacity(&self, v: f32) -> Result<()> {
         self.content.StopAnimation(&HSTRING::from("Opacity"))?;
-        self.content.SetOpacity(v)
+        self.content.SetOpacity(v)?;
+        self.body.StopAnimation(&HSTRING::from("Opacity"))?;
+        self.body.SetOpacity(v)
     }
 
-    /// Fades the content layer to `to` over `duration_ms`, after `delay_ms`.
-    pub fn fade_content(&self, to: f32, duration_ms: i64, delay_ms: i64) -> Result<()> {
+    /// Fades a single visual's opacity to `to` over `duration_ms`, after `delay_ms`.
+    fn fade_visual(&self, visual: &SpriteVisual, to: f32, duration_ms: i64, delay_ms: i64) -> Result<()> {
         let a = self.dev_compositor.CreateScalarKeyFrameAnimation()?;
         a.InsertKeyFrame(1.0, to)?;
         a.SetDuration(TimeSpan { duration: duration_ms * 10_000 })?;
         a.SetDelayTime(TimeSpan { duration: delay_ms * 10_000 })?;
-        self.content.StartAnimation(&HSTRING::from("Opacity"), &a)
+        visual.StartAnimation(&HSTRING::from("Opacity"), &a)
+    }
+
+    /// Fades the content and body layers to `to` over `duration_ms`, after `delay_ms`.
+    pub fn fade_content(&self, to: f32, duration_ms: i64, delay_ms: i64) -> Result<()> {
+        self.fade_visual(&self.content, to, duration_ms, delay_ms)?;
+        self.fade_visual(&self.body, to, duration_ms, delay_ms)
     }
 
     /// Organic Dynamic Island content bloom: pairs opacity fade with subtle scale spring.
     pub fn bloom_content(&self, open: bool, duration_ms: i64, delay_ms: i64) -> Result<()> {
         let c = &self.dev_compositor;
         self.content.SetCenterPoint(Vector3 { x: self.surface_size.0 as f32 / 2.0, y: 0.0, z: 0.0 })?;
+        self.body.SetCenterPoint(Vector3 { x: self.body_surface_size.0 as f32 / 2.0, y: 0.0, z: 0.0 })?;
         if open {
-            self.content.SetScale(Vector3 { x: 0.94, y: 0.94, z: 1.0 })?;
-            self.content.StartAnimation(
-                &HSTRING::from("Scale"),
-                &spring3_with(c, 0.78, 520_000, self.pace, Vector3 { x: 1.0, y: 1.0, z: 1.0 })?,
-            )?;
+            let start = Vector3 { x: 0.94, y: 0.94, z: 1.0 };
+            let end = Vector3 { x: 1.0, y: 1.0, z: 1.0 };
+            self.content.SetScale(start)?;
+            self.body.SetScale(start)?;
+            self.content.StartAnimation(&HSTRING::from("Scale"), &spring3_with(c, 0.78, 520_000, self.pace, end)?)?;
+            self.body.StartAnimation(&HSTRING::from("Scale"), &spring3_with(c, 0.78, 520_000, self.pace, end)?)?;
             self.fade_content(1.0, duration_ms, delay_ms)
         } else {
-            self.content.StartAnimation(
-                &HSTRING::from("Scale"),
-                &spring3_with(c, 0.85, 420_000, self.pace, Vector3 { x: 0.96, y: 0.96, z: 1.0 })?,
-            )?;
+            let end = Vector3 { x: 0.96, y: 0.96, z: 1.0 };
+            self.content.StartAnimation(&HSTRING::from("Scale"), &spring3_with(c, 0.85, 420_000, self.pace, end)?)?;
+            self.body.StartAnimation(&HSTRING::from("Scale"), &spring3_with(c, 0.85, 420_000, self.pace, end)?)?;
             self.fade_content(0.0, duration_ms, delay_ms)
         }
     }
 
-    /// Resets content scale back to 1:1 after a shrink settles.
+    /// Resets content and body scale back to 1:1 after a shrink settles.
     pub fn reset_content_scale(&self) -> Result<()> {
+        let one = Vector3 { x: 1.0, y: 1.0, z: 1.0 };
         self.content.StopAnimation(&HSTRING::from("Scale"))?;
-        self.content.SetScale(Vector3 { x: 1.0, y: 1.0, z: 1.0 })
+        self.content.SetScale(one)?;
+        self.body.StopAnimation(&HSTRING::from("Scale"))?;
+        self.body.SetScale(one)
     }
 
-    /// Directional spring slide + fade when switching between tabs (`dir`: +1 right, -1 left).
+    /// Directional spring slide + fade on the tab body only (`dir`: +1 from right, -1 from left).
+    /// The top tab bar in `content` stays stationary.
     pub fn slide_content(&self, dir: f32) -> Result<()> {
         let c = &self.dev_compositor;
         let a = c.CreateSpringScalarAnimation()?;
-        a.SetInitialValue(&IReference::from(dir * 26.0))?;
+        a.SetInitialValue(&IReference::from(dir * 34.0))?;
         a.SetFinalValue(&IReference::from(0.0f32))?;
         a.SetDampingRatio(0.80)?;
         a.SetPeriod(period(480_000, self.pace))?;
         self.anchor.StartAnimation(&HSTRING::from("slide"), &a)?;
-        self.content.StopAnimation(&HSTRING::from("Opacity"))?;
-        self.content.SetOpacity(0.35)?;
-        self.fade_content(1.0, 130, 0)
+        self.body.StopAnimation(&HSTRING::from("Opacity"))?;
+        self.body.SetOpacity(0.25)?;
+        self.fade_visual(&self.body, 1.0, 140, 0)
     }
 
     /// Subtle elastic hover anticipation pulse on the closed pill.
@@ -649,26 +681,50 @@ impl IslandVisual {
     /// Resizes the content drawing surface (physical pixels) and the visual showing it.
     /// Reuses the existing surface in-place via `Resize` when possible.
     pub fn resize_content(&mut self, dev: &RenderDevice, w: f32, h: f32) -> Result<()> {
-        let (wi, hi) = (w.max(1.0).ceil() as u32, h.max(1.0).ceil() as u32);
-        if self.surface_size == (wi, hi) {
-            return Ok(());
-        }
-        let resized = self.surface.Resize(SizeInt32 { Width: wi as i32, Height: hi as i32 });
-        if resized.is_err() {
-            self.surface = dev.create_surface(wi as f32, hi as f32)?;
-            let brush = self.dev_compositor.CreateSurfaceBrushWithSurface(&self.surface)?;
-            brush.SetStretch(CompositionStretch::None)?;
-            brush.SetHorizontalAlignmentRatio(0.0)?;
-            brush.SetVerticalAlignmentRatio(0.0)?;
-            self.content.SetBrush(&brush)?;
-        }
-        self.surface_size = (wi, hi);
-        self.content.SetSize(Vector2 { x: wi as f32, y: hi as f32 })
+        resize_surface(&self.dev_compositor, dev, &self.content, &mut self.surface, &mut self.surface_size, w, h)
+    }
+
+    /// Resizes the body drawing surface (physical pixels) and the visual showing it.
+    pub fn resize_body(&mut self, dev: &RenderDevice, w: f32, h: f32) -> Result<()> {
+        resize_surface(&self.dev_compositor, dev, &self.body, &mut self.body_surface, &mut self.body_surface_size, w, h)
     }
 
     pub fn content_surface(&self) -> &CompositionDrawingSurface {
         &self.surface
     }
+
+    pub fn body_surface(&self) -> &CompositionDrawingSurface {
+        &self.body_surface
+    }
+}
+
+fn bind_surface(c: &Compositor, visual: &SpriteVisual, surface: &CompositionDrawingSurface) -> Result<()> {
+    let brush = c.CreateSurfaceBrushWithSurface(surface)?;
+    brush.SetStretch(CompositionStretch::None)?;
+    brush.SetHorizontalAlignmentRatio(0.0)?;
+    brush.SetVerticalAlignmentRatio(0.0)?;
+    visual.SetBrush(&brush)
+}
+
+fn resize_surface(
+    c: &Compositor,
+    dev: &RenderDevice,
+    visual: &SpriteVisual,
+    surface: &mut CompositionDrawingSurface,
+    size: &mut (u32, u32),
+    w: f32,
+    h: f32,
+) -> Result<()> {
+    let (wi, hi) = (w.max(1.0).ceil() as u32, h.max(1.0).ceil() as u32);
+    if *size == (wi, hi) {
+        return Ok(());
+    }
+    if surface.Resize(SizeInt32 { Width: wi as i32, Height: hi as i32 }).is_err() {
+        *surface = dev.create_surface(wi as f32, hi as f32)?;
+        bind_surface(c, visual, surface)?;
+    }
+    *size = (wi, hi);
+    visual.SetSize(Vector2 { x: wi as f32, y: hi as f32 })
 }
 
 #[cfg(test)]

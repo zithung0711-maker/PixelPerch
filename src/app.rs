@@ -692,7 +692,18 @@ impl App {
     fn resize_content_for(&mut self, size: SizeClass) -> Result<()> {
         let (w, h) = island_size_dip(&self.cfg.current.island, size);
         let s = self.monitor.scale;
-        self.visual.resize_content(&self.dev, (w * s).ceil(), (h * s).ceil())
+        if size == SizeClass::Expanded {
+            let tab_h = (TAB_ROW_HEIGHT * s).ceil();
+            let body_h = ((h - TAB_ROW_HEIGHT).max(1.0) * s).ceil();
+            self.visual.resize_content(&self.dev, (w * s).ceil(), tab_h)?;
+            self.visual.resize_body(&self.dev, (w * s).ceil(), body_h)?;
+            self.visual.set_body_y(TAB_ROW_HEIGHT * s)?;
+            self.visual.set_body_visible(true)
+        } else {
+            self.visual.set_body_visible(false)?;
+            self.visual.resize_body(&self.dev, 1.0, 1.0)?;
+            self.visual.resize_content(&self.dev, (w * s).ceil(), (h * s).ceil())
+        }
     }
 
     fn resize_content(&mut self) -> Result<()> {
@@ -784,15 +795,32 @@ impl App {
         self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
         let panels = &mut self.panels;
         let mut hits = Vec::new();
-        let res = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
-            match size {
-                SizeClass::Expanded => {
-                    let area = draw_tabs(p, full, &order, order[active], &mut hits);
-                    if matches!(update::status(), Status::Ready(_)) {
-                        draw_update(p, full, order.len(), &mut hits);
-                    }
-                    panels[active].draw(p, area, &mut hits);
+        if size == SizeClass::Expanded {
+            let tab_full = RectF { x: sh, y: 0.0, w: cw - 2.0 * sh, h: TAB_ROW_HEIGHT };
+            let res_tabs = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
+                let _ = draw_tabs(p, tab_full, &order, order[active], &mut hits);
+                if matches!(update::status(), Status::Ready(_)) {
+                    draw_update(p, tab_full, order.len(), &mut hits);
                 }
+            });
+            if let Err(e) = res_tabs {
+                log::debug(&format!("tab redraw failed: {e}"));
+            }
+            let body_rect = RectF { x: sh, y: 0.0, w: cw - 2.0 * sh, h: (ch - TAB_ROW_HEIGHT).max(1.0) };
+            let mut body_hits = Vec::new();
+            let res_body = draw_on(self.visual.body_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
+                panels[active].draw(p, body_rect, &mut body_hits);
+            });
+            if let Err(e) = res_body {
+                log::debug(&format!("body redraw failed: {e}"));
+            }
+            for h in &mut body_hits {
+                h.rect.y += TAB_ROW_HEIGHT;
+            }
+            hits.extend(body_hits);
+        } else {
+            let res = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| match size {
+                SizeClass::Expanded => {}
                 SizeClass::Slim => {
                     // No room for art here: the line glows in the music's colour.
                     if let Some(l) = &live {
@@ -828,10 +856,10 @@ impl App {
                         x += 16.0;
                     }
                 }
+            });
+            if let Err(e) = res {
+                log::debug(&format!("redraw failed: {e}"));
             }
-        });
-        if let Err(e) = res {
-            log::debug(&format!("redraw failed: {e}"));
         }
         self.hits = hits;
         self.update_tick();
