@@ -66,7 +66,7 @@ impl Signal {
 pub struct Preview {
     tx: EventSender,
     timer: usize,
-    ask: Sender<Ask>,
+    ask: Option<Sender<Ask>>,
     _keys: Option<Keys>,
     /// The Explorer window looked at, while a preview is up or on its way.
     explorer: Option<isize>,
@@ -78,26 +78,32 @@ pub struct Preview {
 
 impl Preview {
     pub fn start(tx: EventSender, timer: usize) -> Preview {
-        let (ask, asked) = channel::<Ask>();
-        let answer = tx.clone();
-        let spawned = std::thread::Builder::new().name("preview".into()).spawn(move || {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            }
-            while let Ok(mut a) = asked.recv() {
-                while let Ok(newer) = asked.try_recv() {
-                    a = newer;
-                }
-                let path = selection::selected(HWND(a.explorer as *mut _));
-                let file = path.filter(|p| a.shown.as_ref() != Some(p)).map(|p| Box::new(content::load(&p)));
-                answer.send(AppEvent::Preview(News { session: a.session, file }));
-            }
-        });
-        if let Err(e) = spawned {
-            log::debug(&format!("preview thread failed: {e}"));
-        }
         let keys = Keys::start(tx.hwnd()).inspect_err(|e| log::debug(e)).ok();
-        Preview { tx, timer, ask, _keys: keys, explorer: None, session: 0, waiting: false, window: None, text: TextCache::default() }
+        Preview { tx, timer, ask: None, _keys: keys, explorer: None, session: 0, waiting: false, window: None, text: TextCache::default() }
+    }
+
+    fn ensure_worker(&mut self) -> &Sender<Ask> {
+        self.ask.get_or_insert_with(|| {
+            let (ask, asked) = channel::<Ask>();
+            let answer = self.tx.clone();
+            let spawned = std::thread::Builder::new().name("preview".into()).stack_size(256 * 1024).spawn(move || {
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                }
+                while let Ok(mut a) = asked.recv() {
+                    while let Ok(newer) = asked.try_recv() {
+                        a = newer;
+                    }
+                    let path = selection::selected(HWND(a.explorer as *mut _));
+                    let file = path.filter(|p| a.shown.as_ref() != Some(p)).map(|p| Box::new(content::load(&p)));
+                    answer.send(AppEvent::Preview(News { session: a.session, file }));
+                }
+            });
+            if let Err(e) = spawned {
+                log::debug(&format!("preview thread failed: {e}"));
+            }
+            ask
+        })
     }
 
     pub fn on_signal(&mut self, s: Signal, lp: LPARAM, dev: &RenderDevice, theme: &Theme) {
@@ -137,7 +143,8 @@ impl Preview {
         let Some(explorer) = self.explorer else { return };
         self.waiting = true;
         let shown = self.window.as_ref().map(|w| w.file().path.clone());
-        if self.ask.send(Ask { session: self.session, explorer, shown }).is_err() {
+        let session = self.session;
+        if self.ensure_worker().send(Ask { session, explorer, shown }).is_err() {
             self.close();
         }
     }
@@ -145,6 +152,8 @@ impl Preview {
     fn close(&mut self) {
         keys::set_open(false);
         self.window = None;
+        self.ask = None;
+        self.text.clear();
         self.explorer = None;
         self.waiting = false;
         self.session += 1;

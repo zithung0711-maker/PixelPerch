@@ -116,6 +116,20 @@ pub fn set_notes(on: bool) {
 
 /// Tells the fetching thread to fetch now.
 static WAKE: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
+/// Saved sender so the fetching thread can be started lazily on first feed.
+static TX: OnceLock<EventSender> = OnceLock::new();
+
+fn ensure_running() {
+    if WAKE.get().is_some() {
+        return;
+    }
+    let Some(tx) = TX.get().cloned() else { return };
+    let (wake, woken) = mpsc::channel();
+    if WAKE.set(Mutex::new(wake)).is_err() {
+        return;
+    }
+    net::spawn("calendars", move || run(&tx, &woken));
+}
 
 /// The calendars, read from disk the first time.
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -133,15 +147,12 @@ fn file() -> std::path::PathBuf {
 
 /// Loads the calendars and fetches their events now and every half hour,
 /// with a note `NOTE_BEFORE` minutes before each (see `set_notes`).
+/// Spawns no thread until at least one calendar link exists.
 pub fn start(tx: EventSender) {
-    if WAKE.get().is_some() {
-        return;
+    let _ = TX.set(tx);
+    if !state().feeds.is_empty() {
+        ensure_running();
     }
-    let (wake, woken) = mpsc::channel();
-    if WAKE.set(Mutex::new(wake)).is_err() {
-        return;
-    }
-    net::spawn("calendars", move || run(&tx, &woken));
 }
 
 fn load() -> Vec<Feed> {
@@ -172,6 +183,9 @@ fn save(feeds: &[Feed]) {
 }
 
 fn wake() {
+    if !state().feeds.is_empty() {
+        ensure_running();
+    }
     if let Some(w) = WAKE.get() {
         let _ = w.lock().unwrap_or_else(|e| e.into_inner()).send(());
     }

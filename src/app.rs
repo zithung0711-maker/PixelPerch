@@ -76,6 +76,9 @@ const GLYPH_BELL_OFF: char = '\u{E7ED}';
 /// Windows have settled after another one came to the front.
 const TIMER_SETTLE: usize = 11;
 const SETTLE_MS: u32 = 400;
+/// One-shot idle trim after startup or collapse settles.
+const TIMER_TRIM: usize = 12;
+const TRIM_IDLE_MS: u32 = 3000;
 /// Asks again for keys another program had.
 const TIMER_KEYS: usize = 10;
 const DAILY_MS: u32 = 30 * 60_000;
@@ -355,6 +358,7 @@ impl App {
             Some(Finished::Not) => app.push_popup(PopupKind::Error(tr("The update couldn't be put in place. Nothing has changed.").into())),
             None => {}
         }
+        app.schedule_trim();
         Ok(app)
     }
 
@@ -485,6 +489,7 @@ impl App {
         if let Picked::Part(shot) = end {
             capture::save(shot, self.tx.clone());
         }
+        self.schedule_trim();
     }
 
     fn note(&mut self, glyph: char, title: &str, detail: &str) {
@@ -625,6 +630,7 @@ impl App {
             return;
         };
         if self.size != size {
+            self.cancel_trim();
             let _ = self.visual.set_content_opacity(0.0);
             let _ = self.visual.set_bars(None);
             if let Err(e) = self.place(size, true) {
@@ -681,11 +687,28 @@ impl App {
         }
     }
 
-    /// The content surface is always expanded-size; the island clip reveals part of it.
-    fn resize_content(&mut self) -> Result<()> {
-        let (w, h) = island_size_dip(&self.cfg.current.island, SizeClass::Expanded);
+    /// Resizes the content drawing surface to match `size` (shrinking GPU
+    /// memory when collapsed/idle/slim and growing on expand/popup).
+    fn resize_content_for(&mut self, size: SizeClass) -> Result<()> {
+        let (w, h) = island_size_dip(&self.cfg.current.island, size);
         let s = self.monitor.scale;
         self.visual.resize_content(&self.dev, (w * s).ceil(), (h * s).ceil())
+    }
+
+    fn resize_content(&mut self) -> Result<()> {
+        self.resize_content_for(self.size)
+    }
+
+    fn schedule_trim(&self) {
+        unsafe {
+            SetTimer(Some(self.hwnd()), TIMER_TRIM, TRIM_IDLE_MS, None);
+        }
+    }
+
+    fn cancel_trim(&self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd()), TIMER_TRIM);
+        }
     }
 
     /// Moves/resizes the island to `size` on the current monitor.
@@ -728,6 +751,9 @@ impl App {
         if self.size != SizeClass::Expanded {
             self.redraw();
             let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);
+            if !self.size.is_popup() {
+                self.schedule_trim();
+            }
         }
         self.update_bars();
     }
@@ -740,6 +766,9 @@ impl App {
 
     /// Redraws the content surface for the current state.
     fn redraw(&mut self) {
+        if let Err(e) = self.resize_content_for(self.size) {
+            log::debug(&format!("surface resize failed: {e}"));
+        }
         let theme = self.cfg.current.active_theme().clone();
         let (cw, ch) = island_size_dip(&self.cfg.current.island, self.size);
         // Draw inside the body: a hanging notch's shoulders take the outer columns.
@@ -872,6 +901,7 @@ impl App {
             return;
         }
         // Reminders behind the one showing come once it is closed again.
+        self.cancel_trim();
         self.waiting.extend(self.popups.clear());
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
@@ -1116,6 +1146,9 @@ impl App {
             self.apply_config();
         }
         crate::settings::window::reread();
+        if self.size != SizeClass::Expanded && !self.size.is_popup() {
+            self.schedule_trim();
+        }
     }
 
     /// Looks whether the island's colours still are the desktop's.
@@ -1206,6 +1239,10 @@ impl App {
         let _ = self.visual.set_visible(show);
         unsafe {
             let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+        if !show {
+            let _ = self.visual.resize_content(&self.dev, 1.0, 1.0);
+            self.schedule_trim();
         }
         self.set_polling(show);
         for p in self.panels.iter_mut() {
@@ -1387,6 +1424,9 @@ impl App {
         }
         crate::settings::window::refresh();
         self.redraw();
+        if self.size != SizeClass::Expanded && !self.size.is_popup() {
+            self.schedule_trim();
+        }
     }
 
     /// Notifications were set up, or not.
@@ -1522,6 +1562,15 @@ impl App {
                 }
                 self.on_foreground();
                 taskbar::on_foreground();
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_TRIM => {
+                self.cancel_trim();
+                if self.size != SizeClass::Expanded && !self.size.is_popup() && self.picker.is_none() {
+                    self.hits.clear();
+                    self.hits.shrink_to_fit();
+                    self.dev.trim_idle();
+                }
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_DAILY => {

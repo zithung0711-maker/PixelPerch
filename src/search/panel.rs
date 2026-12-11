@@ -334,7 +334,16 @@ impl Panel for SearchPanel {
         self.field.release();
         self.field.text.clear();
         self.files.clear();
+        self.files.shrink_to_fit();
         self.found.clear();
+        self.found.shrink_to_fit();
+        self.icons.clear();
+        self.icons.shrink_to_fit();
+        self.icons_asked.clear();
+        self.icons_asked.shrink_to_fit();
+        // End the background worker threads while Search is closed.
+        self.shell = None;
+        self.index = None;
         self.selected = 0;
         self.top = 0;
         // Answers still on their way are for a search that is over.

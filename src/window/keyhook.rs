@@ -22,7 +22,11 @@ pub struct KeyHook {
 impl KeyHook {
     pub fn start(name: &str, proc: HookProc) -> Result<KeyHook, String> {
         let (tx, rx) = std::sync::mpsc::channel();
-        let handle = std::thread::Builder::new().name(name.into()).spawn(move || run(proc, &tx)).map_err(|e| format!("{name}: {e}"))?;
+        let handle = std::thread::Builder::new()
+            .name(name.into())
+            .stack_size(128 * 1024)
+            .spawn(move || run(proc, &tx))
+            .map_err(|e| format!("{name}: {e}"))?;
         match rx.recv() {
             Ok(Ok(thread_id)) => Ok(KeyHook { thread_id, handle: Some(handle) }),
             Ok(Err(e)) => Err(format!("{name}: {e}")),

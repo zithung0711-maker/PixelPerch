@@ -499,6 +499,9 @@ impl Panel for MusicPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.drag = None;
+        self.brands.clear();
+        self.places.clear();
+        self.places.shrink_to_fit();
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {

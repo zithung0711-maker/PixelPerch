@@ -218,6 +218,8 @@ impl Panel for TimePanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.clear_armed = None;
+        self.icons.clear();
+        self.icons.shrink_to_fit();
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {

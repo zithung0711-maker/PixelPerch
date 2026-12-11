@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_F, D2D1_CO
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
     D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1DeviceContext5, ID2D1SvgDocument, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_STROKE_STYLE_PROPERTIES, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1DeviceContext5, ID2D1SvgDocument, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
     D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
 };
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP};
@@ -72,6 +72,16 @@ enum Family {
 #[derive(Default)]
 pub struct TextCache {
     formats: RefCell<HashMap<(u32, u16, Family, Align, bool, Lang), IDWriteTextFormat>>,
+    round_stroke: RefCell<Option<ID2D1StrokeStyle>>,
+}
+
+impl TextCache {
+    pub fn clear(&self) {
+        let mut f = self.formats.borrow_mut();
+        f.clear();
+        f.shrink_to_fit();
+        *self.round_stroke.borrow_mut() = None;
+    }
 }
 
 fn d2d_color(c: Rgba) -> D2D1_COLOR_F {
@@ -329,13 +339,18 @@ impl Painter<'_> {
                 self.ctx.FillGeometry(&geo, &self.brush, None);
                 return;
             }
-            let props = D2D1_STROKE_STYLE_PROPERTIES {
-                startCap: D2D1_CAP_STYLE_ROUND,
-                endCap: D2D1_CAP_STYLE_ROUND,
-                lineJoin: D2D1_LINE_JOIN_ROUND,
-                ..Default::default()
-            };
-            let style = factory.CreateStrokeStyle(&props, None).ok();
+            let cached = self.cache.round_stroke.borrow().clone();
+            let style = cached.or_else(|| {
+                let props = D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    ..Default::default()
+                };
+                let s = factory.CreateStrokeStyle(&props, None).ok()?;
+                *self.cache.round_stroke.borrow_mut() = Some(s.clone());
+                Some(s)
+            });
             self.ctx.DrawGeometry(&geo, &self.brush, width, style.as_ref());
         }
     }

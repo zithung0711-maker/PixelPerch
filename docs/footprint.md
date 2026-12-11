@@ -9,3 +9,4 @@ TM memory = private working set (what Task Manager shows). Private bytes = commi
 | T5 idle (poll 100ms, hooks) | 2026-12-06 15:33 | 60 | 29.4 | 29.4 | 53.1 | 0.015 |
 | T7 idle, music playing (slim) | 2026-12-06 15:53 | 30 | 37.6 | 38.3 | 63.9 | 0.008 |
 | T10 idle (notch shape, restyle) | 2026-12-06 16:23 | 20 | 42.8 | 43.2 | 71.1 | 0 |
+| T11 idle (dynamic surface, GPU/WS trim, lazy panels) | 2026-12-11 12:11 | 50 | 2.5 | 2.5 | 50.6 | 0.006 |

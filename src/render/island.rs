@@ -16,11 +16,12 @@
 
 use windows::Foundation::Numerics::{Vector2, Vector3};
 use windows::Foundation::{IReference, TimeSpan, TypedEventHandler};
+use windows::Graphics::SizeInt32;
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    AnimationIterationBehavior, CompositionBatchTypes, CompositionBrush, CompositionDrawingSurface, CompositionPropertySet, CompositionRoundedRectangleGeometry,
-    CompositionStretch, Compositor, ContainerVisual, SpriteVisual, Vector2KeyFrameAnimation, Vector3KeyFrameAnimation,
+    AnimationIterationBehavior, CompositionBatchTypes, CompositionBrush, CompositionColorBrush, CompositionDrawingSurface, CompositionPropertySet,
+    CompositionRoundedRectangleGeometry, CompositionStretch, Compositor, ContainerVisual, SpriteVisual, Vector2KeyFrameAnimation, Vector3KeyFrameAnimation,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -47,12 +48,16 @@ pub struct IslandVisual {
     /// The glass highlight under the hovered taskbar icon.
     hl: SpriteVisual,
     hl_geo: CompositionRoundedRectangleGeometry,
+    hl_brush: Option<(Rgba, CompositionColorBrush)>,
     hl_on: bool,
     surface: CompositionDrawingSurface,
+    surface_size: (u32, u32),
     /// Equaliser bars shown on the closed island while music plays; animated
     /// by the compositor so the app does no per-frame work.
     bars: ContainerVisual,
     bar_sprites: Vec<SpriteVisual>,
+    bar_brush: Option<(Rgba, CompositionColorBrush)>,
+    bar_place: Option<(f32, f32, f32, f32)>,
     bars_on: bool,
     hwnd: isize,
     dev_compositor: windows::UI::Composition::Compositor,
@@ -216,10 +221,14 @@ impl IslandVisual {
             content,
             hl,
             hl_geo,
+            hl_brush: None,
             hl_on: false,
             surface,
+            surface_size: (1, 1),
             bars,
             bar_sprites: Vec::new(),
+            bar_brush: None,
+            bar_place: None,
             bars_on: false,
             hwnd: hwnd.0 as isize,
             dev_compositor: c.clone(),
@@ -351,7 +360,19 @@ impl IslandVisual {
             }
             return Ok(());
         };
-        self.hl.SetBrush(&c.CreateColorBrushWithColor(color(col))?)?;
+        match &mut self.hl_brush {
+            Some((c_prev, brush)) => {
+                if *c_prev != col {
+                    brush.SetColor(color(col))?;
+                    *c_prev = col;
+                }
+            }
+            None => {
+                let brush = c.CreateColorBrushWithColor(color(col))?;
+                self.hl.SetBrush(&brush)?;
+                self.hl_brush = Some((col, brush));
+            }
+        }
         self.hl_geo.SetCornerRadius(Vector2 { x: radius, y: radius })?;
         let off = Vector3 { x: r.x, y: r.y, z: 0.0 };
         let size = Vector2 { x: r.w, y: r.h };
@@ -435,19 +456,42 @@ impl IslandVisual {
                 }
                 self.bars.SetIsVisible(false)?;
                 self.bars_on = false;
+                self.bar_place = None;
             }
             return Ok(());
         };
         let c = &self.dev_compositor;
+        let geom = (x, y, h, scale);
+        let brush_created = match &mut self.bar_brush {
+            Some((c_prev, brush)) => {
+                if *c_prev != col {
+                    brush.SetColor(color(col))?;
+                    *c_prev = col;
+                }
+                false
+            }
+            None => {
+                let brush = c.CreateColorBrushWithColor(color(col))?;
+                self.bar_brush = Some((col, brush));
+                true
+            }
+        };
+        if self.bars_on && self.bar_place == Some(geom) && !brush_created {
+            return Ok(());
+        }
+        let shared = self.bar_brush.as_ref().map(|(_, b)| b.clone()).unwrap();
         while self.bar_sprites.len() < DURATIONS_MS.len() {
             let b = c.CreateSpriteVisual()?;
+            b.SetBrush(&shared)?;
             self.bars.Children()?.InsertAtTop(&b)?;
             self.bar_sprites.push(b);
         }
         let (w, gap) = (3.0 * scale, 2.5 * scale);
         self.bars.SetOffset(Vector3 { x, y, z: 0.0 })?;
         for (i, b) in self.bar_sprites.iter().enumerate() {
-            b.SetBrush(&c.CreateColorBrushWithColor(color(col))?)?;
+            if brush_created {
+                b.SetBrush(&shared)?;
+            }
             b.SetSize(Vector2 { x: w, y: h })?;
             b.SetOffset(Vector3 { x: i as f32 * (w + gap), y: 0.0, z: 0.0 })?;
             b.SetCenterPoint(Vector3 { x: w / 2.0, y: h / 2.0, z: 0.0 })?;
@@ -463,18 +507,28 @@ impl IslandVisual {
         }
         self.bars.SetIsVisible(true)?;
         self.bars_on = true;
+        self.bar_place = Some(geom);
         Ok(())
     }
 
     /// Resizes the content drawing surface (physical pixels) and the visual showing it.
+    /// Reuses the existing surface in-place via `Resize` when possible.
     pub fn resize_content(&mut self, dev: &RenderDevice, w: f32, h: f32) -> Result<()> {
-        self.surface = dev.create_surface(w, h)?;
-        let brush = self.dev_compositor.CreateSurfaceBrushWithSurface(&self.surface)?;
-        brush.SetStretch(CompositionStretch::None)?;
-        brush.SetHorizontalAlignmentRatio(0.0)?;
-        brush.SetVerticalAlignmentRatio(0.0)?;
-        self.content.SetBrush(&brush)?;
-        self.content.SetSize(Vector2 { x: w, y: h })
+        let (wi, hi) = (w.max(1.0).ceil() as u32, h.max(1.0).ceil() as u32);
+        if self.surface_size == (wi, hi) {
+            return Ok(());
+        }
+        let resized = self.surface.Resize(SizeInt32 { Width: wi as i32, Height: hi as i32 });
+        if resized.is_err() {
+            self.surface = dev.create_surface(wi as f32, hi as f32)?;
+            let brush = self.dev_compositor.CreateSurfaceBrushWithSurface(&self.surface)?;
+            brush.SetStretch(CompositionStretch::None)?;
+            brush.SetHorizontalAlignmentRatio(0.0)?;
+            brush.SetVerticalAlignmentRatio(0.0)?;
+            self.content.SetBrush(&brush)?;
+        }
+        self.surface_size = (wi, hi);
+        self.content.SetSize(Vector2 { x: wi as f32, y: hi as f32 })
     }
 
     pub fn content_surface(&self) -> &CompositionDrawingSurface {

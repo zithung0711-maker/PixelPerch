@@ -61,14 +61,20 @@ pub fn sync(by_itself: bool, tx: &EventSender) {
     }
     TO_APP.set(Some(tx.clone()));
     THREAD.with_borrow_mut(|t| {
-        if t.as_ref().is_some_and(|(b, _)| *b == by_itself) {
+        if !by_itself {
+            // Drop any background auto-check thread when auto-updates are off;
+            // `check_now()` will spawn on demand.
+            *t = None;
+            return;
+        }
+        if t.as_ref().is_some_and(|(b, _)| *b) {
             return;
         }
         let (ask, asked) = channel();
         let tx = tx.clone();
-        net::spawn("update", move || run(&tx, &asked, by_itself));
+        net::spawn("update", move || run(&tx, &asked, true));
         // The one before ends as its sender goes.
-        *t = Some((by_itself, ask));
+        *t = Some((true, ask));
     });
 }
 
@@ -82,7 +88,16 @@ pub fn check_now() {
     if STORE {
         return crate::controls::system::open("ms-windows-store://downloadsandupdates");
     }
-    let sent = THREAD.with_borrow(|t| t.as_ref().is_some_and(|(_, ask)| ask.send(()).is_ok()));
+    let sent = THREAD.with_borrow_mut(|t| {
+        if t.is_none() {
+            if let Some(tx) = TO_APP.with_borrow(Clone::clone) {
+                let (ask, asked) = channel();
+                net::spawn("update", move || run(&tx, &asked, false));
+                *t = Some((false, ask));
+            }
+        }
+        t.as_ref().is_some_and(|(_, ask)| ask.send(()).is_ok())
+    });
     if sent && !matches!(status(), Status::Ready(_)) {
         STATUS.set(Status::Looking);
     }

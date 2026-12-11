@@ -297,6 +297,8 @@ impl Panel for ShelfPanel {
         self.dragged = None;
         self.trouble = None;
         self.scroll = 0.0;
+        self.pictures.clear();
+        self.pictures.shrink_to_fit();
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {

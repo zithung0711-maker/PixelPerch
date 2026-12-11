@@ -6,7 +6,9 @@ fn main() {
     println!("cargo:rerun-if-changed=res/pixelperch.ico");
     // Its DLLs come from System32 only: the setup runs in the downloads
     // folder, where anyone's DLL may lie, and asks for an administrator.
-    println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     let rc = if std::env::var_os("CARGO_FEATURE_STORE").is_some() { store_resources() } else { "res/app.rc".into() };
     embed_resource::compile(rc, embed_resource::NONE)
         .manifest_required()

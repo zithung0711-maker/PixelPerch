@@ -344,6 +344,8 @@ impl Panel for ToolsPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.trouble = None;
+        self.shots.clear();
+        self.shots.shrink_to_fit();
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {

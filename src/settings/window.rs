@@ -249,7 +249,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     if msg == WM_NCDESTROY {
         let p = unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) } as *mut Win;
         if !p.is_null() {
-            drop(unsafe { Box::from_raw(p) });
+            let win = unsafe { Box::from_raw(p) };
+            let dev = win.dev.clone();
+            drop(win);
+            dev.trim_idle();
         }
         OPEN.with(|o| o.set(0));
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };

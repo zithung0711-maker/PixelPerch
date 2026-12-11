@@ -39,7 +39,9 @@ impl Panel for AiPanel {
 
     fn on_open(&mut self, _ctx: &mut Ctx) {}
 
-    fn on_close(&mut self, _ctx: &mut Ctx) {}
+    fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.brands.clear();
+    }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();

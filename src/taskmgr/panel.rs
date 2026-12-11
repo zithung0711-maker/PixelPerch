@@ -353,6 +353,9 @@ impl Panel for TaskPanel {
         if let Some(s) = self.sampler.take() {
             s.stop();
         }
+        self.sample = None;
+        self.icons.clear();
+        self.icons.shrink_to_fit();
         if !matches!(self.end, EndState::Closing { .. }) {
             self.end = EndState::Idle;
         }

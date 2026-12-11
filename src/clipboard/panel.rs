@@ -137,6 +137,7 @@ pub struct ClipPanel {
     max_items: usize,
     /// When the bin was clicked once; a second click soon after clears.
     clear_armed: Option<u64>,
+    open: bool,
 }
 
 impl ClipPanel {
@@ -156,6 +157,7 @@ impl ClipPanel {
             last_save: 0,
             max_items: max,
             clear_armed: None,
+            open: false,
         }
     }
 
@@ -231,7 +233,9 @@ impl ClipPanel {
         let dropped = self.store.add(ClipItem { private, ..item });
         self.delete_files(dropped);
         self.prune_image_dir();
-        self.load_thumb(id, dev);
+        if self.open {
+            self.load_thumb(id, dev);
+        }
         self.scroll = 0.0;
         self.dirty = true;
         self.save(false);
@@ -451,6 +455,7 @@ impl Panel for ClipPanel {
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
+        self.open = true;
         let ids: Vec<u64> = self.store.items.iter().take(MAX_THUMBS).map(|i| i.id).collect();
         for id in ids {
             self.load_thumb(id, ctx.dev);
@@ -458,8 +463,11 @@ impl Panel for ClipPanel {
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.open = false;
         self.search.release();
         self.clear_armed = None;
+        self.thumbs.clear();
+        self.thumbs.shrink_to_fit();
         self.save(true);
     }
 

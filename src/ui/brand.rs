@@ -36,6 +36,11 @@ brands! {
 pub struct Brands(HashMap<(Brand, Rgba), Option<ID2D1SvgDocument>>);
 
 impl Brands {
+    pub fn clear(&mut self) {
+        self.0.clear();
+        self.0.shrink_to_fit();
+    }
+
     pub fn draw(&mut self, p: &mut Painter, brand: Brand, r: RectF) {
         let c = p.theme.text;
         let ready = self.0.entry((brand, c)).or_insert_with(|| {

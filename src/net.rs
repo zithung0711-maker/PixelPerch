@@ -96,7 +96,7 @@ fn read_capped(mut next: impl FnMut() -> Result<Vec<u8>>, most: u32) -> Result<O
 
 /// Runs `job` on a thread of its own, ready for `Net`.
 pub fn spawn(name: &str, job: impl FnOnce() + Send + 'static) {
-    let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
