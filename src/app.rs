@@ -796,17 +796,17 @@ impl App {
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         if size == SizeClass::Expanded {
-            let tab_full = RectF { x: sh, y: 0.0, w: cw - 2.0 * sh, h: TAB_ROW_HEIGHT };
+            let mut area = RectF { x: full.x + 16.0, y: full.y + TAB_ROW_HEIGHT + 6.0, w: full.w - 32.0, h: full.h - TAB_ROW_HEIGHT - 18.0 };
             let res_tabs = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
-                let _ = draw_tabs(p, tab_full, &order, order[active], &mut hits);
+                area = draw_tabs(p, full, &order, order[active], &mut hits);
                 if matches!(update::status(), Status::Ready(_)) {
-                    draw_update(p, tab_full, order.len(), &mut hits);
+                    draw_update(p, full, order.len(), &mut hits);
                 }
             });
             if let Err(e) = res_tabs {
                 log::debug(&format!("tab redraw failed: {e}"));
             }
-            let body_rect = RectF { x: sh, y: 0.0, w: cw - 2.0 * sh, h: (ch - TAB_ROW_HEIGHT).max(1.0) };
+            let body_rect = RectF { x: area.x, y: area.y - TAB_ROW_HEIGHT, w: area.w, h: area.h };
             let mut body_hits = Vec::new();
             let res_body = draw_on(self.visual.body_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
                 panels[active].draw(p, body_rect, &mut body_hits);
