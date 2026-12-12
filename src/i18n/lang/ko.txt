@@ -636,3 +636,7 @@ Without it, the strip lights up only under the pointer	끄면 포인터를 올�
 Volume with the wheel	휠로 볼륨 조절
 Scroll over the dock to turn the volume	독 위에서 스크롤하여 볼륨을 조절합니다
 End task	작업 끝내기
+Loading system tray...	시스템 트레이 불러오는 중...
+No taskbar apps	작업 표시줄 앱 없음
+System tray	시스템 트레이
+Taskbar apps	작업 표시줄 앱

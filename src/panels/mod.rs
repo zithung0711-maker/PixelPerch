@@ -22,6 +22,8 @@ pub enum PanelId {
     Tools,
     Shelf,
     TaskMgr,
+    Apps,
+    Tray,
     ScreenTime,
     Clipboard,
     Notifications,
@@ -41,6 +43,8 @@ impl PanelId {
             PanelId::Tools => "tools",
             PanelId::Shelf => "shelf",
             PanelId::TaskMgr => "taskmgr",
+            PanelId::Apps => "apps",
+            PanelId::Tray => "tray",
             PanelId::ScreenTime => "screentime",
             PanelId::Clipboard => "clipboard",
             PanelId::Notifications => "notifications",
@@ -60,6 +64,8 @@ impl PanelId {
             "tools" => Some(PanelId::Tools),
             "shelf" => Some(PanelId::Shelf),
             "taskmgr" => Some(PanelId::TaskMgr),
+            "apps" => Some(PanelId::Apps),
+            "tray" => Some(PanelId::Tray),
             "screentime" => Some(PanelId::ScreenTime),
             "clipboard" => Some(PanelId::Clipboard),
             "notifications" => Some(PanelId::Notifications),
@@ -81,6 +87,8 @@ impl PanelId {
             PanelId::Tools => k!("Tools"),
             PanelId::Shelf => k!("File shelf"),
             PanelId::TaskMgr => k!("Task Manager"),
+            PanelId::Apps => k!("Taskbar apps"),
+            PanelId::Tray => k!("System tray"),
             PanelId::ScreenTime => k!("Screen time"),
             PanelId::Clipboard => k!("Clipboard"),
             PanelId::Notifications => k!("Notifications"),
@@ -101,6 +109,8 @@ impl PanelId {
             PanelId::Tools => '\u{E90F}',
             PanelId::Shelf => '\u{E7B8}',
             PanelId::TaskMgr => '\u{E9D9}',
+            PanelId::Apps => '\u{E71D}',
+            PanelId::Tray => '\u{E70E}',
             PanelId::ScreenTime => '\u{E823}',
             PanelId::Clipboard => '\u{E77F}',
             PanelId::Notifications => '\u{EA8F}',
@@ -142,6 +152,14 @@ pub trait Panel {
     fn on_close(&mut self, ctx: &mut Ctx);
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>);
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool;
+    /// Right-click on a hit region in this panel.
+    fn on_right_action(&mut self, _a: &Action, _ctx: &mut Ctx) -> bool {
+        false
+    }
+    /// Pointer moved over the panel body (body-relative DIPs).
+    fn on_pointer_move(&mut self, _x: f32, _y: f32) -> bool {
+        false
+    }
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool;
     fn strip_indicator(&self) -> Option<StripIndicator> {
         None

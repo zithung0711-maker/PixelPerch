@@ -636,3 +636,7 @@ Without it, the strip lights up only under the pointer	इसके बिना
 Volume with the wheel	व्हील से वॉल्यूम
 Scroll over the dock to turn the volume	वॉल्यूम बदलने के लिए डॉक पर स्क्रॉल करें
 End task	कार्य समाप्त करें
+Loading system tray...	सिस्टम ट्रे लोड हो रहा है...
+No taskbar apps	कोई टास्कबार ऐप नहीं
+System tray	सिस्टम ट्रे
+Taskbar apps	टास्कबार ऐप्स

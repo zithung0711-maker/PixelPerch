@@ -636,3 +636,7 @@ Without it, the strip lights up only under the pointer	Ohne sie leuchtet der Str
 Volume with the wheel	Lautstärke mit dem Mausrad
 Scroll over the dock to turn the volume	Über dem Dock scrollen, um die Lautstärke zu ändern
 End task	Task beenden
+Loading system tray...	Systemtray wird geladen...
+No taskbar apps	Keine Taskleisten-Apps
+System tray	Systemtray
+Taskbar apps	Taskleisten-Apps

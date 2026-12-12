@@ -636,3 +636,7 @@ Without it, the strip lights up only under the pointer	Sin ella, la franja solo 
 Volume with the wheel	Volumen con la rueda
 Scroll over the dock to turn the volume	Desplázate sobre el dock para cambiar el volumen
 End task	Finalizar tarea
+Loading system tray...	Cargando bandeja del sistema...
+No taskbar apps	Sin aplicaciones en la barra de tareas
+System tray	Bandeja del sistema
+Taskbar apps	Apps de la barra de tareas

@@ -636,3 +636,7 @@ Without it, the strip lights up only under the pointer	Sem ela, a faixa só se a
 Volume with the wheel	Volume com a roda do mouse
 Scroll over the dock to turn the volume	Role sobre o dock para mudar o volume
 End task	Finalizar tarefa
+Loading system tray...	Carregando bandeja do sistema...
+No taskbar apps	Nenhum app na barra de tarefas
+System tray	Bandeja do sistema
+Taskbar apps	Apps da barra de tarefas

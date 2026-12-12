@@ -13,6 +13,8 @@ pub enum Action {
     /// While dragging a seek bar: the fraction under the pointer.
     SeekPreview(f32),
     Task(crate::taskmgr::panel::TaskAction),
+    Apps(crate::taskbar::apps_panel::AppsAction),
+    Tray(crate::taskbar::tray_panel::TrayAction),
     Clip(crate::clipboard::panel::ClipAction),
     Notif(crate::notifications::panel::NotifAction),
     Ctl(crate::controls::panel::CtlAction),

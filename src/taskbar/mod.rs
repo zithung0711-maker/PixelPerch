@@ -12,6 +12,7 @@
 
 
 mod appbar;
+pub mod apps_panel;
 pub mod badges;
 pub mod bar;
 mod buttons;
@@ -33,6 +34,7 @@ pub mod pins;
 pub mod tasks;
 mod tip;
 pub mod tray;
+pub mod tray_panel;
 mod traybar;
 mod tuck;
 pub mod watchdog;
@@ -1190,6 +1192,24 @@ impl Drop for Host {
         }
         self.watchdog = None;
     }
+}
+
+/// Snapshot of tray icons from the running dock's `TrayHost`, if active.
+pub fn tray_snapshot() -> Option<Vec<tray::host::Icon>> {
+    HOST.with_borrow(|slot| {
+        let host = slot.as_ref()?;
+        let t = host.tray.as_ref()?;
+        Some(t.snapshot())
+    })
+}
+
+/// Drops dead icons from the running dock's `TrayHost`, if active.
+pub fn sweep_dock_tray() {
+    enter(|slot| {
+        if let Some(host) = slot.as_mut() {
+            host.sweep_tray();
+        }
+    });
 }
 
 #[cfg(test)]

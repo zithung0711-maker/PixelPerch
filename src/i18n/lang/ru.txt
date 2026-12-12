@@ -636,3 +636,7 @@ Without it, the strip lights up only under the pointer	Без неё полос�
 Volume with the wheel	Громкость колёсиком
 Scroll over the dock to turn the volume	Прокрутите над доком, чтобы изменить громкость
 End task	Снять задачу
+Loading system tray...	Загрузка области уведомлений...
+No taskbar apps	Нет приложений на панели задач
+System tray	Область уведомлений
+Taskbar apps	Приложения панели задач

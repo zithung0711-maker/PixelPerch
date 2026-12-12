@@ -636,3 +636,7 @@ Without it, the strip lights up only under the pointer	オフにすると、ポ�
 Volume with the wheel	ホイールで音量調節
 Scroll over the dock to turn the volume	ドックの上でスクロールして音量を変えます
 End task	タスクの終了
+Loading system tray...	システムトレイを読み込み中...
+No taskbar apps	タスクバーのアプリがありません
+System tray	システムトレイ
+Taskbar apps	タスクバーアプリ

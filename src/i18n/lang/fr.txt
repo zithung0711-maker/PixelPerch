@@ -636,3 +636,7 @@ Without it, the strip lights up only under the pointer	Sans elle, la bande ne s'
 Volume with the wheel	Volume à la molette
 Scroll over the dock to turn the volume	Faites défiler sur le dock pour régler le volume
 End task	Fin de tâche
+Loading system tray...	Chargement de la zone de notification...
+No taskbar apps	Aucune application de la barre des tâches
+System tray	Zone de notification
+Taskbar apps	Apps de la barre des tâches

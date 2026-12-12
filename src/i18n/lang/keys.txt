@@ -220,6 +220,7 @@ Line on Show desktop
 Links
 Live captions
 Loading controls…
+Loading system tray...
 Location
 Lock screen
 Look for updates
@@ -281,6 +282,7 @@ No paired devices
 No place by that name
 No screenshot
 No sound device
+No taskbar apps
 No wireless displays found
 None. Use the bell-off button on a notification to mute its app.
 Normal
@@ -445,11 +447,13 @@ Stopped; the rest wasn't converted
 Storage
 Sunset
 Synced lyrics
+System tray
 Tabs
 Task Manager
 Task Manager order
 Task Manager rows
 Taskbar
+Taskbar apps
 Taskbar settings
 Tasks
 Temperature

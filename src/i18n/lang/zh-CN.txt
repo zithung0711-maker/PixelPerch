@@ -636,3 +636,7 @@ Without it, the strip lights up only under the pointer	关闭后，该区域仅�
 Volume with the wheel	用滚轮调节音量
 Scroll over the dock to turn the volume	在程序坞上滚动以调节音量
 End task	结束任务
+Loading system tray...	正在加载系统托盘...
+No taskbar apps	暂无任务栏应用
+System tray	系统托盘
+Taskbar apps	任务栏应用
