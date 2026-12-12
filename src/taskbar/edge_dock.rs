@@ -1,9 +1,6 @@
-//! Left-edge handle + Liquid Glass popup for Taskbar apps and System tray.
-//!
-//! Sits flush on the primary monitor's left edge with two stacked buttons
-//! (Taskbar apps icon + left-pointing arrow `‹` for System tray). Clicking
-//! either button pops out a Liquid Glass popup beside the handle, and closes
-//! automatically on focus loss, `Esc`, or clicking the button again.
+//! Liquid Glass popup anchored beside the left edge of the top Dynamic Island
+//! notch, opened by the left-edge Tray (`‹`) and Taskbar apps buttons in the
+//! notch's tab bar.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Once;
@@ -11,44 +8,36 @@ use std::time::{Duration, Instant};
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IDC_ARROW, LoadCursorW, PostMessageW, RegisterClassExW,
-    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetForegroundWindow, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
-    WM_CLOSE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SW_SHOW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{BOOL, PCWSTR, w};
 
 use super::apps_panel::AppsPanel;
 use super::tray_panel::TrayPanel;
-use crate::config::{Config, Rgba};
+use crate::config::Config;
 use crate::events::EventSender;
 use crate::layout::{RectF, RectI};
 use crate::monitors::MonitorInfo;
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
-use crate::render::shoulder::Edge;
 use crate::ui::painter::{TextCache, draw_on};
 
-const CLASS_HANDLE: PCWSTR = w!("PixelPerchLeftEdge");
 const CLASS_POPUP: PCWSTR = w!("PixelPerchLeftPopup");
 
-const HANDLE_W: f32 = 30.0;
-const HANDLE_H: f32 = 84.0;
 const APPS_POPUP_SIZE: (f32, f32) = (380.0, 176.0);
 const TRAY_POPUP_SIZE: (f32, f32) = (310.0, 148.0);
 const POPUP_GAP: f32 = 8.0;
 const POPUP_PAD: f32 = 12.0;
 const REOPEN_GUARD: Duration = Duration::from_millis(250);
-const WM_MOUSELEAVE: u32 = 0x02A3;
-
-const GLYPH_APPS: char = '\u{E71D}';
-const GLYPH_CHEVRON_LEFT: char = '\u{E76B}';
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Which {
+pub enum Which {
     Apps,
     Tray,
 }
@@ -70,18 +59,11 @@ struct Popup {
     scale: f32,
 }
 
+#[derive(Default)]
 struct EdgeDock {
-    hwnd: HWND,
-    visual: IslandVisual,
-    rect: RectI,
-    mon: MonitorInfo,
     cfg: Config,
-    dev: RenderDevice,
-    tx: EventSender,
+    dev: Option<RenderDevice>,
     text: TextCache,
-    visible: bool,
-    hover: Option<Which>,
-    tracking: bool,
     popup: Option<Popup>,
     last_close: Option<(Which, Instant)>,
     apps: AppsPanel,
@@ -93,78 +75,71 @@ thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 
-fn register_classes() {
+fn with_dock<R>(f: impl FnOnce(&mut Option<EdgeDock>) -> R) -> Option<R> {
+    if BUSY.get() {
+        return None;
+    }
+    BUSY.set(true);
+    let r = DOCK.with_borrow_mut(f);
+    BUSY.set(false);
+    Some(r)
+}
+
+fn register_class() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
         let Ok(instance) = GetModuleHandleW(None) else { return };
-        let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        let wc_handle = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
-            hInstance: instance.into(),
-            hCursor: cursor,
-            lpszClassName: CLASS_HANDLE,
-            ..Default::default()
-        };
-        RegisterClassExW(&wc_handle);
-
-        let wc_popup = WNDCLASSEXW {
+        let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_DBLCLKS,
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
-            hCursor: cursor,
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: CLASS_POPUP,
             ..Default::default()
         };
-        RegisterClassExW(&wc_popup);
+        RegisterClassExW(&wc);
     });
+}
+
+fn enable_backdrop(hwnd: HWND) {
+    let on = BOOL(1);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_HOSTBACKDROPBRUSH,
+            (&on as *const BOOL).cast(),
+            size_of::<BOOL>() as u32,
+        );
+    }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let res = with_dock(|slot| {
         let Some(dock) = slot.as_mut() else { return None };
-        dock.route(hwnd, msg, wp, lp)
+        if dock.popup.as_ref().is_some_and(|p| p.hwnd == hwnd) {
+            return dock.route_popup(msg, wp, lp);
+        }
+        None
     })
     .flatten();
     res.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
 }
 
-fn handle_rect(mon: &MonitorInfo) -> RectI {
-    let s = mon.scale;
-    let w = (HANDLE_W * s).round() as i32;
-    let h = (HANDLE_H * s).round() as i32;
-    let top = mon.rect.top + (mon.rect.height() - h) / 2;
-    RectI { left: mon.rect.left, top, right: mon.rect.left + w, bottom: top + h }
-}
-
-fn popup_rect(handle: RectI, mon: &MonitorInfo, size_dip: (f32, f32)) -> RectI {
+fn popup_rect(notch: RectI, mon: &MonitorInfo, size_dip: (f32, f32)) -> RectI {
     let s = mon.scale;
     let w = (size_dip.0 * s).round() as i32;
     let h = (size_dip.1 * s).round() as i32;
     let gap = (POPUP_GAP * s).round() as i32;
     let margin = (8.0 * s).round() as i32;
-    let left = (handle.right + gap).min(mon.rect.right - w - margin).max(mon.rect.left);
-    let cy = (handle.top + handle.bottom) / 2;
-    let top = (cy - h / 2).clamp(mon.rect.top + margin, (mon.rect.bottom - h - margin).max(mon.rect.top + margin));
-    RectI { left, top, right: left + w, bottom: top + h }
-}
-
-fn button_rects() -> (RectF, RectF) {
-    let mid = HANDLE_H / 2.0;
-    let top = RectF { x: 2.0, y: 8.0, w: HANDLE_W - 4.0, h: mid - 10.0 };
-    let bot = RectF { x: 2.0, y: mid + 2.0, w: HANDLE_W - 4.0, h: mid - 10.0 };
-    (top, bot)
-}
-
-fn hit_handle(x: f32, y: f32) -> Option<Which> {
-    let (top, bot) = button_rects();
-    if top.contains(x, y) {
-        Some(Which::Apps)
-    } else if bot.contains(x, y) {
-        Some(Which::Tray)
+    if notch.left - mon.rect.left >= w + gap + margin {
+        let left = notch.left - gap - w;
+        let top = notch.top.clamp(mon.rect.top + margin, (mon.rect.bottom - h - margin).max(mon.rect.top + margin));
+        RectI { left, top, right: left + w, bottom: top + h }
     } else {
-        None
+        let left = notch.left.clamp(mon.rect.left + margin, (mon.rect.right - w - margin).max(mon.rect.left + margin));
+        let top = (notch.bottom + gap).min((mon.rect.bottom - h - margin).max(mon.rect.top + margin));
+        RectI { left, top, right: left + w, bottom: top + h }
     }
 }
 
@@ -175,104 +150,7 @@ fn dip_from_lp(lp: LPARAM, scale: f32) -> (f32, f32) {
 }
 
 impl EdgeDock {
-    fn new(cfg: &Config, dev: &RenderDevice, tx: &EventSender, mon: &MonitorInfo, visible: bool) -> windows::core::Result<Self> {
-        register_classes();
-        let rect = handle_rect(mon);
-        let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
-        let hwnd = unsafe {
-            CreateWindowExW(ex, CLASS_HANDLE, w!("PixelPerch left edge"), WS_POPUP, rect.left, rect.top, rect.width(), rect.height(), None, None, None, None)?
-        };
-        let mut visual = IslandVisual::new(dev, hwnd)?;
-        let theme = cfg.active_theme().clone();
-        visual.set_theme(&theme)?;
-        let s = mon.scale;
-        let tsize = Vector2 { x: rect.width() as f32, y: rect.height() as f32 };
-        visual.set_shape(tsize, Vector2::default(), 12.0 * s, Some(Edge::Left), 8.0 * s, false)?;
-        visual.resize_content(dev, tsize.x, tsize.y)?;
-        visual.set_visible(visible)?;
-        unsafe {
-            let _ = ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-        }
-
-        let dock = Self {
-            hwnd,
-            visual,
-            rect,
-            mon: mon.clone(),
-            cfg: cfg.clone(),
-            dev: dev.clone(),
-            tx: tx.clone(),
-            text: TextCache::default(),
-            visible,
-            hover: None,
-            tracking: false,
-            popup: None,
-            last_close: None,
-            apps: AppsPanel::default(),
-            tray: TrayPanel::default(),
-        };
-        dock.draw_handle();
-        Ok(dock)
-    }
-
-    fn update(&mut self, cfg: &Config, dev: &RenderDevice, tx: &EventSender, mon: &MonitorInfo, visible: bool) {
-        self.cfg = cfg.clone();
-        self.dev = dev.clone();
-        self.tx = tx.clone();
-        let next_rect = handle_rect(mon);
-        let moved = next_rect != self.rect || (mon.scale - self.mon.scale).abs() > 0.001;
-        self.mon = mon.clone();
-        self.rect = next_rect;
-        if moved {
-            unsafe {
-                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), next_rect.left, next_rect.top, next_rect.width(), next_rect.height(), SWP_NOACTIVATE);
-            }
-            let s = mon.scale;
-            let tsize = Vector2 { x: next_rect.width() as f32, y: next_rect.height() as f32 };
-            let _ = self.visual.set_shape(tsize, Vector2::default(), 12.0 * s, Some(Edge::Left), 8.0 * s, false);
-            let _ = self.visual.resize_content(dev, tsize.x, tsize.y);
-        }
-        let theme = cfg.active_theme().clone();
-        let _ = self.visual.set_theme(&theme);
-        if self.visible != visible {
-            self.visible = visible;
-            let _ = self.visual.set_visible(visible);
-            unsafe {
-                let _ = ShowWindow(self.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            }
-            if !visible {
-                self.close_popup();
-            }
-        }
-        self.draw_handle();
-        if let Some(p) = &mut self.popup {
-            let _ = p.visual.set_theme(&theme);
-            self.draw_popup();
-        }
-    }
-
-    fn draw_handle(&self) {
-        let theme = self.cfg.active_theme().clone();
-        let active = self.popup.as_ref().map(|p| p.which);
-        let hover = self.hover;
-        let _ = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.mon.scale, |p| {
-            let (top, bot) = button_rects();
-            for (which, rect, glyph) in [(Which::Apps, top, GLYPH_APPS), (Which::Tray, bot, GLYPH_CHEVRON_LEFT)] {
-                let is_active = active == Some(which);
-                let is_hover = hover == Some(which);
-                if is_active {
-                    p.round_rect(rect, 8.0, Rgba(0xFF, 0xFF, 0xFF, 0x24));
-                } else if is_hover {
-                    p.round_rect(rect, 8.0, Rgba(0xFF, 0xFF, 0xFF, 0x16));
-                }
-                let col = if is_active { theme.accent } else if is_hover { theme.text } else { theme.subtext };
-                p.icon(glyph, rect, 13.0, col);
-            }
-            p.round_rect(RectF { x: 8.0, y: HANDLE_H / 2.0 - 0.5, w: HANDLE_W - 16.0, h: 1.0 }, 0.5, Rgba(0xFF, 0xFF, 0xFF, 0x1E));
-        });
-    }
-
-    fn open_popup(&mut self, which: Which) {
+    fn open_popup(&mut self, which: Which, notch: RectI, cfg: &Config, dev: &RenderDevice, tx: &EventSender, mon: &MonitorInfo) {
         if let Some((last_w, when)) = self.last_close.take()
             && last_w == which
             && when.elapsed() < REOPEN_GUARD
@@ -284,37 +162,42 @@ impl EdgeDock {
             return;
         }
         self.close_popup();
+        register_class();
+
+        self.cfg = cfg.clone();
+        self.dev = Some(dev.clone());
 
         let size_dip = which.popup_size();
-        let r = popup_rect(self.rect, &self.mon, size_dip);
-        let s = self.mon.scale;
+        let r = popup_rect(notch, mon, size_dip);
+        let s = mon.scale;
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
+        let Ok(instance) = (unsafe { GetModuleHandleW(None) }) else { return };
         let Ok(hwnd) = (unsafe {
-            CreateWindowExW(ex, CLASS_POPUP, w!("PixelPerch popup"), WS_POPUP, r.left, r.top, r.width(), r.height(), None, None, None, None)
+            CreateWindowExW(ex, CLASS_POPUP, w!("PixelPerch popup"), WS_POPUP, r.left, r.top, r.width(), r.height(), None, None, Some(instance.into()), None)
         }) else {
             return;
         };
-        let Ok(mut visual) = IslandVisual::new(&self.dev, hwnd) else {
+        enable_backdrop(hwnd);
+        let Ok(mut visual) = IslandVisual::new(dev, hwnd) else {
             unsafe {
                 let _ = DestroyWindow(hwnd);
             }
             return;
         };
-        let theme = self.cfg.active_theme().clone();
+        let theme = cfg.active_theme().clone();
         let _ = visual.set_theme(&theme);
         let tsize = Vector2 { x: r.width() as f32, y: r.height() as f32 };
         let _ = visual.set_shape(tsize, Vector2::default(), 14.0 * s, None, 0.0, false);
-        let _ = visual.resize_content(&self.dev, tsize.x, tsize.y);
+        let _ = visual.resize_content(dev, tsize.x, tsize.y);
 
         match which {
-            Which::Apps => self.apps.refresh(&self.cfg, &self.dev),
-            Which::Tray => self.tray.open(&self.dev, &self.tx),
+            Which::Apps => self.apps.refresh(cfg, dev),
+            Which::Tray => self.tray.open(dev, tx),
         }
 
         self.popup = Some(Popup { hwnd, which, visual, size_dip, scale: s });
         self.draw_popup();
-        self.draw_handle();
-        let origin = Vector2 { x: 0.0, y: tsize.y / 2.0 };
+        let origin = Vector2 { x: tsize.x, y: (20.0 * s).min(tsize.y) };
         if let Some(p) = &self.popup {
             let _ = p.visual.pop(origin, true);
         }
@@ -333,12 +216,12 @@ impl EdgeDock {
             }
             self.apps.clear_gpu();
             self.tray.clear_gpu();
-            self.draw_handle();
         }
     }
 
     fn draw_popup(&mut self) {
         let Some(p) = &self.popup else { return };
+        let Some(dev) = &self.dev else { return };
         let theme = self.cfg.active_theme().clone();
         let area = RectF {
             x: POPUP_PAD,
@@ -348,61 +231,10 @@ impl EdgeDock {
         };
         let which = p.which;
         let scale = p.scale;
-        let _ = draw_on(p.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, scale, |painter| match which {
+        let _ = draw_on(p.visual.content_surface(), &dev.dwrite, &self.text, &theme, scale, |painter| match which {
             Which::Apps => self.apps.draw(painter, area),
             Which::Tray => self.tray.draw(painter, area),
         });
-    }
-
-    fn route(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-        if hwnd == self.hwnd {
-            return self.route_handle(msg, lp);
-        }
-        if self.popup.as_ref().is_some_and(|p| p.hwnd == hwnd) {
-            return self.route_popup(msg, wp, lp);
-        }
-        None
-    }
-
-    fn route_handle(&mut self, msg: u32, lp: LPARAM) -> Option<LRESULT> {
-        match msg {
-            WM_MOUSEMOVE => {
-                if !self.tracking {
-                    let mut tme = TRACKMOUSEEVENT {
-                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: self.hwnd,
-                        dwHoverTime: 0,
-                    };
-                    unsafe {
-                        let _ = TrackMouseEvent(&mut tme);
-                    }
-                    self.tracking = true;
-                }
-                let (x, y) = dip_from_lp(lp, self.mon.scale);
-                let next = hit_handle(x, y);
-                if next != self.hover {
-                    self.hover = next;
-                    self.draw_handle();
-                }
-                Some(LRESULT(0))
-            }
-            WM_MOUSELEAVE => {
-                self.tracking = false;
-                if self.hover.take().is_some() {
-                    self.draw_handle();
-                }
-                Some(LRESULT(0))
-            }
-            WM_LBUTTONUP => {
-                let (x, y) = dip_from_lp(lp, self.mon.scale);
-                if let Some(which) = hit_handle(x, y) {
-                    self.open_popup(which);
-                }
-                Some(LRESULT(0))
-            }
-            _ => None,
-        }
     }
 
     fn route_popup(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
@@ -447,17 +279,22 @@ impl EdgeDock {
             WM_LBUTTONUP | WM_RBUTTONUP => {
                 let right = msg == WM_RBUTTONUP;
                 let (x, y) = dip_from_lp(lp, scale);
+                let dev = self.dev.clone();
                 match which {
                     Which::Apps => {
-                        let (redraw, close) = self.apps.click(x, y, right, &self.cfg, &self.dev);
-                        if close {
-                            self.close_popup();
-                        } else if redraw {
-                            self.draw_popup();
+                        if let Some(d) = dev.as_ref() {
+                            let (redraw, close) = self.apps.click(x, y, right, &self.cfg, d);
+                            if close {
+                                self.close_popup();
+                            } else if redraw {
+                                self.draw_popup();
+                            }
                         }
                     }
                     Which::Tray => {
-                        if self.tray.click(x, y, right, &self.dev) {
+                        if let Some(d) = dev.as_ref()
+                            && self.tray.click(x, y, right, d)
+                        {
                             self.draw_popup();
                         }
                     }
@@ -472,38 +309,35 @@ impl EdgeDock {
 impl Drop for EdgeDock {
     fn drop(&mut self) {
         self.close_popup();
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-        }
     }
 }
 
-fn with_dock<R>(f: impl FnOnce(&mut Option<EdgeDock>) -> R) -> Option<R> {
-    if BUSY.get() {
-        return None;
-    }
-    BUSY.set(true);
-    let r = DOCK.with_borrow_mut(f);
-    BUSY.set(false);
-    Some(r)
-}
-
-pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender, mon: &MonitorInfo, visible: bool) {
-    with_dock(|slot| match slot.as_mut() {
-        Some(dock) => dock.update(cfg, dev, tx, mon, visible),
-        None => match EdgeDock::new(cfg, dev, tx, mon, visible) {
-            Ok(dock) => *slot = Some(dock),
-            Err(e) => crate::log::debug(&format!("edge_dock: create failed: {e}")),
-        },
+pub fn toggle(which: Which, notch_rect: RectI, cfg: &Config, dev: &RenderDevice, tx: &EventSender, mon: &MonitorInfo) {
+    with_dock(|slot| {
+        let dock = slot.get_or_insert_with(EdgeDock::default);
+        dock.open_popup(which, notch_rect, cfg, dev, tx, mon);
     });
+}
+
+pub fn active() -> Option<Which> {
+    with_dock(|slot| slot.as_ref().and_then(|d| d.popup.as_ref().map(|p| p.which))).flatten()
 }
 
 pub fn on_tray_changed() {
     with_dock(|slot| {
         let Some(dock) = slot.as_mut() else { return };
+        let Some(dev) = dock.dev.clone() else { return };
         if dock.popup.as_ref().is_some_and(|p| p.which == Which::Tray) {
-            dock.tray.refresh(&dock.dev);
+            dock.tray.refresh(&dev);
             dock.draw_popup();
+        }
+    });
+}
+
+pub fn close() {
+    with_dock(|slot| {
+        if let Some(dock) = slot.as_mut() {
+            dock.close_popup();
         }
     });
 }

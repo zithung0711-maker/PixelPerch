@@ -44,7 +44,7 @@ use crate::taskbar::{self, clock};
 use crate::tools::{self, News, capture, picker::{self, Picked, Picker}};
 use crate::ui::hit::{Action, HitRegion, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on};
-use crate::ui::tabs::{TAB_ROW_HEIGHT, TabWheel, draw_tabs, draw_update, step_tab};
+use crate::ui::tabs::{TAB_ROW_HEIGHT, TabWheel, draw_left_popups, draw_tabs, draw_update, step_tab};
 use crate::ui::touch::{self, Lift, TouchDrag};
 use crate::update::{self, Finished, Status};
 use crate::window::tray::{Tray, TrayCommand};
@@ -797,7 +797,9 @@ impl App {
         let mut hits = Vec::new();
         if size == SizeClass::Expanded {
             let mut area = RectF { x: full.x + 16.0, y: full.y + TAB_ROW_HEIGHT + 6.0, w: full.w - 32.0, h: full.h - TAB_ROW_HEIGHT - 18.0 };
+            let edge_active = crate::taskbar::edge_dock::active();
             let res_tabs = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
+                draw_left_popups(p, full, edge_active, &mut hits);
                 area = draw_tabs(p, full, &order, order[active], &mut hits);
                 if matches!(update::status(), Status::Ready(_)) {
                     draw_update(p, full, order.len(), &mut hits);
@@ -1065,6 +1067,10 @@ impl App {
                 self.install_update();
                 false
             }
+            Action::EdgePopup(which) => {
+                crate::taskbar::edge_dock::toggle(*which, self.target_rect, &self.cfg.current, &self.dev, &self.tx, &self.monitor);
+                true
+            }
             #[allow(unreachable_patterns)]
             a => self.with_active(|p, ctx| p.on_action(a, ctx)),
         };
@@ -1271,8 +1277,8 @@ impl App {
         unsafe {
             let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
-        crate::taskbar::edge_dock::sync(&self.cfg.current, &self.dev, &self.tx, &self.monitor, show);
         if !show {
+            crate::taskbar::edge_dock::close();
             let _ = self.visual.resize_content(&self.dev, 1.0, 1.0);
             self.schedule_trim();
         }
@@ -1458,8 +1464,6 @@ impl App {
         }
         crate::settings::window::refresh();
         self.redraw();
-        let show = !self.paused && self.presence != Presence::Hidden;
-        crate::taskbar::edge_dock::sync(&self.cfg.current, &self.dev, &self.tx, &self.monitor, show);
         if self.size != SizeClass::Expanded && !self.size.is_popup() {
             self.schedule_trim();
         }

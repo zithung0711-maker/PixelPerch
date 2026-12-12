@@ -24,6 +24,8 @@ pub enum Action {
     Tool(crate::tools::panel::ToolAction),
     Shelf(crate::shelf::panel::ShelfAction),
     Time(crate::screentime::panel::TimeAction),
+    /// Left-edge popup toggles in the top notch's tab bar.
+    EdgePopup(crate::taskbar::edge_dock::Which),
     /// Opens an assistant from the AI tab.
     Ai(usize),
     /// One of the places the empty Music tab offers.

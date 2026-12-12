@@ -11,7 +11,9 @@ pub const TAB_ROW_HEIGHT: f32 = 40.0;
 const TAB_SIZE: f32 = 32.0;
 const TAB_GAP: f32 = 4.0;
 
-/// Kept free on both sides of the tabs: an arrow to update with fits there.
+/// Kept free on both sides of the tabs: left-edge popup buttons on the left,
+/// and an update button on the right.
+const LEFT_SIDE: f32 = 68.0;
 const SIDE: f32 = 44.0;
 
 const UPDATE_W: f32 = 64.0;
@@ -22,14 +24,16 @@ const INK: Rgba = Rgba(0x10, 0x10, 0x12, 0xFF);
 /// one to the next. Many move closer together.
 fn row(full: RectF, tabs: usize) -> (f32, f32) {
     let n = tabs.max(1) as f32;
-    let step = ((full.w - 2.0 * SIDE) / n).min(TAB_SIZE + TAB_GAP);
-    (full.x + (full.w - n * step) / 2.0, step)
+    let avail = (full.w - LEFT_SIDE - SIDE).max(1.0);
+    let step = (avail / n).min(TAB_SIZE + TAB_GAP);
+    (full.x + LEFT_SIDE + (avail - n * step) / 2.0, step)
 }
 
 /// The update button's place right of `tabs` tabs: a word, or only an arrow
 /// where there is little room.
 fn update_place(full: RectF, tabs: usize, word_w: f32) -> RectF {
-    let free = row(full, tabs).0 - full.x - 14.0;
+    let (x, step) = row(full, tabs);
+    let free = (full.x + full.w) - (x + tabs.max(1) as f32 * step) - 14.0;
     let wide = word_w.max(UPDATE_W);
     let w = if free >= wide + 4.0 { wide } else { ARROW_W };
     RectF { x: full.x + full.w - 14.0 - w, y: full.y + 11.0, w, h: 24.0 }
@@ -48,6 +52,25 @@ pub fn draw_update(p: &mut Painter, full: RectF, tabs: usize, hits: &mut Vec<Hit
         p.text(word, r, &st);
     }
     hits.push(HitRegion { rect: r, action: Action::Update, drag: false });
+}
+
+/// Draws the two left-edge popup buttons in the top notch's tab row:
+/// `‹` (System tray) and Taskbar apps.
+pub fn draw_left_popups(p: &mut Painter, full: RectF, active: Option<crate::taskbar::edge_dock::Which>, hits: &mut Vec<HitRegion>) {
+    use crate::taskbar::edge_dock::Which;
+    let theme = p.theme.clone();
+    let y = full.y + (TAB_ROW_HEIGHT - 26.0) / 2.0 + 1.0;
+    let tray_r = RectF { x: full.x + 10.0, y, w: 24.0, h: 26.0 };
+    let apps_r = RectF { x: full.x + 36.0, y, w: 24.0, h: 26.0 };
+    for (which, rect, glyph) in [(Which::Tray, tray_r, '\u{E76B}'), (Which::Apps, apps_r, '\u{E71D}')] {
+        let is_active = active == Some(which);
+        if is_active {
+            p.round_rect(rect, 7.0, Rgba(0xFF, 0xFF, 0xFF, 0x20));
+        }
+        p.icon(glyph, rect, 13.5, if is_active { theme.accent } else { theme.subtext });
+        hits.push(HitRegion { rect, action: Action::EdgePopup(which), drag: false });
+    }
+    p.round_rect(RectF { x: full.x + 64.0, y: y + 6.0, w: 1.0, h: 14.0 }, 0.5, Rgba(0xFF, 0xFF, 0xFF, 0x22));
 }
 
 /// Draws tab icons centred in the top row (the active one bright with a dot
