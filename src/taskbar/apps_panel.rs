@@ -1,5 +1,5 @@
-//! The Taskbar apps tab: shows pinned and running taskbar applications in a
-//! clean grid inside the expanded island (left-click to focus/minimize/launch,
+//! Taskbar apps view for the left-edge popup: shows pinned and running
+//! taskbar applications in a clean grid (left-click to focus/minimize/launch,
 //! right-click to close the window).
 
 use std::collections::{HashMap, HashSet};
@@ -10,12 +10,10 @@ use super::icons;
 use super::pins;
 use super::tasks::TaskList;
 use super::winwatch;
-use crate::config::Rgba;
-use crate::events::AppEvent;
+use crate::config::{Config, Rgba};
 use crate::i18n::tr;
 use crate::layout::RectF;
-use crate::panels::{Ctx, Panel, PanelId};
-use crate::ui::hit::{Action, HitRegion};
+use crate::render::device::RenderDevice;
 use crate::ui::painter::{Align, Painter, TextStyle};
 
 const COLS: usize = 6;
@@ -24,11 +22,6 @@ const ICON_DIP: f32 = 22.0;
 const ICON_PX: i32 = 32;
 const FOOTER_H: f32 = 18.0;
 const GLYPH_APP: char = '\u{E737}';
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum AppsAction {
-    Click(usize),
-}
 
 struct AppItem {
     key: String,
@@ -52,8 +45,8 @@ pub struct AppsPanel {
 }
 
 impl AppsPanel {
-    fn ensure_pins(&mut self, ctx: &Ctx) {
-        let configured = ctx.cfg.taskbar.pinned.as_ref().filter(|p| !p.is_empty());
+    fn ensure_pins(&mut self, cfg: &Config) {
+        let configured = cfg.taskbar.pinned.as_ref().filter(|p| !p.is_empty());
         if let Some(p) = configured {
             if self.pin_entries.as_ref() != Some(p) {
                 self.pin_entries = Some(p.clone());
@@ -81,8 +74,8 @@ impl AppsPanel {
         resolved
     }
 
-    fn refresh(&mut self, ctx: &Ctx) {
-        self.ensure_pins(ctx);
+    pub fn refresh(&mut self, cfg: &Config, dev: &RenderDevice) {
+        self.ensure_pins(cfg);
         let pin_list = self.pin_entries.clone().unwrap_or_default();
         let mut list = TaskList::new();
         list.set_pins(pin_list.iter().map(|e| pins::keys_for(e)).collect());
@@ -126,10 +119,16 @@ impl AppsPanel {
         for item in &next {
             self.bitmaps
                 .entry(item.key.clone())
-                .or_insert_with(|| icons::shell_icon(ctx.dev, &item.icon_source, ICON_PX).ok());
+                .or_insert_with(|| icons::shell_icon(dev, &item.icon_source, ICON_PX).ok());
         }
         self.items = next;
         self.clamp_scroll();
+    }
+
+    pub fn clear_gpu(&mut self) {
+        self.bitmaps.clear();
+        self.rects.clear();
+        self.hover = None;
     }
 
     fn clamp_scroll(&mut self) {
@@ -139,34 +138,18 @@ impl AppsPanel {
             self.scroll_row = max_row;
         }
     }
-}
 
-impl Panel for AppsPanel {
-    fn id(&self) -> PanelId {
-        PanelId::Apps
-    }
-
-    fn on_open(&mut self, ctx: &mut Ctx) {
-        self.refresh(ctx);
-    }
-
-    fn on_close(&mut self, _ctx: &mut Ctx) {
-        self.bitmaps.clear();
-        self.rects.clear();
-        self.hover = None;
-    }
-
-    fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+    pub fn draw(&mut self, p: &mut Painter, area: RectF) {
         self.rects.clear();
         let theme = p.theme.clone();
         let card = RectF { x: area.x, y: area.y, w: area.w, h: (area.h - FOOTER_H - 4.0).max(40.0) };
-        p.round_rect(card, 12.0, Rgba(0xFF, 0xFF, 0xFF, 0x0C));
+        p.round_rect(card, 10.0, Rgba(0xFF, 0xFF, 0xFF, 0x0A));
 
         let running = self.items.iter().filter(|i| !i.windows.is_empty()).count();
         let footer_rect = RectF { x: area.x + 4.0, y: card.y + card.h + 4.0, w: area.w - 8.0, h: FOOTER_H };
         let footer = match self.hover.and_then(|i| self.items.get(i)) {
             Some(item) => item.title.clone(),
-            None => format!("{} · {}", tr("Taskbar apps"), running),
+            None => format!("{} · {}", tr(k!("Taskbar apps")), running),
         };
         p.text(
             &footer,
@@ -176,14 +159,14 @@ impl Panel for AppsPanel {
 
         if self.items.is_empty() {
             p.text(
-                tr("No taskbar apps"),
+                tr(k!("No taskbar apps")),
                 card,
                 &TextStyle { size: 12.0, weight: 500, color: theme.subtext, align: Align::Center, ..TextStyle::default() },
             );
             return;
         }
 
-        let pad_x = 10.0;
+        let pad_x = 8.0;
         let pad_y = 6.0;
         let inner_w = (card.w - pad_x * 2.0).max(COLS as f32);
         let inner_h = (card.h - pad_y * 2.0).max(VISIBLE_ROWS as f32);
@@ -220,7 +203,7 @@ impl Panel for AppsPanel {
                 None => p.icon(GLYPH_APP, icon_r, 15.0, theme.text),
             }
 
-            let label_r = RectF { x: tile.x + 3.0, y: icon_r.y + ICON_DIP + 2.0, w: (tile.w - 6.0).max(1.0), h: 14.0 };
+            let label_r = RectF { x: tile.x + 2.0, y: icon_r.y + ICON_DIP + 3.0, w: (tile.w - 4.0).max(1.0), h: 14.0 };
             p.text(
                 &item.name,
                 label_r,
@@ -240,37 +223,41 @@ impl Panel for AppsPanel {
             }
 
             self.rects.push((idx, tile));
-            hits.push(HitRegion { rect: tile, action: Action::Apps(AppsAction::Click(idx)), drag: false });
         }
     }
 
-    fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
-        let Action::Apps(AppsAction::Click(idx)) = a else { return false };
-        let Some(item) = self.items.get(*idx) else { return false };
+    /// Handles a click at popup-relative DIPs. Returns `(needs_redraw, close_popup)`.
+    pub fn click(&mut self, x: f32, y: f32, right: bool, cfg: &Config, dev: &RenderDevice) -> (bool, bool) {
+        let Some(idx) = self.rects.iter().find(|(_, r)| r.contains(x, y)).map(|(i, _)| *i) else {
+            return (false, false);
+        };
+        let Some(item) = self.items.get(idx) else {
+            return (false, false);
+        };
+        if right {
+            let Some(&hwnd) = item.windows.first() else {
+                return (false, false);
+            };
+            winwatch::close(hwnd);
+            self.refresh(cfg, dev);
+            return (true, false);
+        }
         if let Some(&hwnd) = item.windows.first() {
             if item.active {
                 winwatch::minimize(hwnd);
             } else {
                 winwatch::activate(hwnd);
             }
-        } else if let Some(entry) = &item.launch_entry {
-            pins::launch(entry);
+            return (false, true);
         }
-        self.refresh(ctx);
-        true
+        if let Some(entry) = &item.launch_entry {
+            pins::launch(entry);
+            return (false, true);
+        }
+        (false, false)
     }
 
-    fn on_right_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
-        let Action::Apps(AppsAction::Click(idx)) = a else { return false };
-        let Some(hwnd) = self.items.get(*idx).and_then(|i| i.windows.first().copied()) else {
-            return false;
-        };
-        winwatch::close(hwnd);
-        self.refresh(ctx);
-        true
-    }
-
-    fn on_pointer_move(&mut self, x: f32, y: f32) -> bool {
+    pub fn pointer_move(&mut self, x: f32, y: f32) -> bool {
         let next = self.rects.iter().find(|(_, r)| r.contains(x, y)).map(|(i, _)| *i);
         if next == self.hover {
             return false;
@@ -279,7 +266,7 @@ impl Panel for AppsPanel {
         true
     }
 
-    fn on_wheel(&mut self, delta: i32) -> bool {
+    pub fn wheel(&mut self, delta: i32) -> bool {
         let total_rows = self.items.len().div_ceil(COLS);
         let max_row = total_rows.saturating_sub(VISIBLE_ROWS);
         let before = self.scroll_row;
@@ -289,9 +276,5 @@ impl Panel for AppsPanel {
             self.scroll_row = self.scroll_row.saturating_sub(1);
         }
         self.scroll_row != before
-    }
-
-    fn on_event(&mut self, _e: &AppEvent, _ctx: &mut Ctx) -> bool {
-        false
     }
 }

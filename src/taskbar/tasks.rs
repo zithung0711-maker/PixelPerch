@@ -7,7 +7,7 @@
 //! their program; a window that matches a pin joins that pin's group.
 
 /// Classes that never get a button: Windows' shell and our own windows.
-pub const IGNORED_CLASSES: [&str; 10] = [
+pub const IGNORED_CLASSES: [&str; 12] = [
     "Shell_TrayWnd",
     "Shell_SecondaryTrayWnd",
     "Progman",
@@ -20,6 +20,8 @@ pub const IGNORED_CLASSES: [&str; 10] = [
     "PixelPerchTip",
     "PixelPerchPeek",
     "PixelPerchOverlay",
+    "PixelPerchLeftEdge",
+    "PixelPerchLeftPopup",
 ];
 
 /// What the taskbar rules need to know about a window.

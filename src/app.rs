@@ -224,8 +224,6 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Search => Box::new(crate::search::panel::SearchPanel::new()),
         PanelId::Tools => Box::new(tools::panel::ToolsPanel::new()),
         PanelId::TaskMgr => Box::new(crate::taskmgr::panel::TaskPanel::new()),
-        PanelId::Apps => Box::new(crate::taskbar::apps_panel::AppsPanel::default()),
-        PanelId::Tray => Box::new(crate::taskbar::tray_panel::TrayPanel::default()),
         PanelId::Clipboard => Box::new(crate::clipboard::panel::ClipPanel::new()),
         PanelId::Notifications => Box::new(crate::notifications::panel::NotifPanel::new(tx)),
         PanelId::Controls => Box::new(crate::controls::panel::ControlsPanel::new()),
@@ -1147,8 +1145,8 @@ impl App {
             | AppEvent::ClipboardChanged
             | AppEvent::Notifications(_)
             | AppEvent::NotificationAccess(_)
-            | AppEvent::TrayChanged
             | AppEvent::Controls(_) => self.route_to_panels(&e),
+            AppEvent::TrayChanged => crate::taskbar::edge_dock::on_tray_changed(),
             AppEvent::Volume { .. }
             | AppEvent::MicMuted(_)
             | AppEvent::CapsLock(_)
@@ -1273,6 +1271,7 @@ impl App {
         unsafe {
             let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
+        crate::taskbar::edge_dock::sync(&self.cfg.current, &self.dev, &self.tx, &self.monitor, show);
         if !show {
             let _ = self.visual.resize_content(&self.dev, 1.0, 1.0);
             self.schedule_trim();
@@ -1459,6 +1458,8 @@ impl App {
         }
         crate::settings::window::refresh();
         self.redraw();
+        let show = !self.paused && self.presence != Presence::Hidden;
+        crate::taskbar::edge_dock::sync(&self.cfg.current, &self.dev, &self.tx, &self.monitor, show);
         if self.size != SizeClass::Expanded && !self.size.is_popup() {
             self.schedule_trim();
         }
@@ -1752,12 +1753,6 @@ impl App {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
                 }
                 self.track_leave();
-                if self.size == SizeClass::Expanded {
-                    let (x, y) = self.dip_from_lparam(lparam);
-                    if y >= TAB_ROW_HEIGHT && self.panels[self.active].on_pointer_move(x, y - TAB_ROW_HEIGHT) {
-                        self.redraw();
-                    }
-                }
                 Some(LRESULT(0))
             }
             WM_MOUSELEAVE => {
@@ -1860,15 +1855,6 @@ impl App {
                 self.on_click(x, y);
                 Some(LRESULT(0))
             }
-            WM_RBUTTONUP if self.size == SizeClass::Expanded => {
-                let (x, y) = self.dip_from_lparam(lparam);
-                if let Some(hit) = self.hits.iter().rev().find(|h| h.rect.contains(x, y)).cloned() {
-                    if self.with_active(|p, ctx| p.on_right_action(&hit.action, ctx)) {
-                        self.redraw();
-                    }
-                }
-                Some(LRESULT(0))
-            }
             WM_TIMER if wparam.0 == TIMER_TICK => {
                 if self.size == SizeClass::Expanded {
                     self.redraw();
@@ -1901,6 +1887,7 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        crate::taskbar::edge_dock::shutdown();
         taskbar::shutdown();
         tools::convert::end();
         foreground::stop();

@@ -19,6 +19,7 @@ mod buttons;
 pub mod clock;
 mod drag;
 pub mod drop;
+pub mod edge_dock;
 pub mod explorer;
 pub mod flyout;
 pub mod geometry;
