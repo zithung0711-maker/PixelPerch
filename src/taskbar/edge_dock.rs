@@ -122,16 +122,11 @@ fn register_classes() {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if BUSY.get() {
-        return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
-    }
-    let res = DOCK.with_borrow_mut(|slot| {
+    let res = with_dock(|slot| {
         let Some(dock) = slot.as_mut() else { return None };
-        BUSY.set(true);
-        let r = dock.route(hwnd, msg, wp, lp);
-        BUSY.set(false);
-        r
-    });
+        dock.route(hwnd, msg, wp, lp)
+    })
+    .flatten();
     res.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
 }
 
@@ -199,7 +194,7 @@ impl EdgeDock {
             let _ = ShowWindow(hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
 
-        let mut dock = Self {
+        let dock = Self {
             hwnd,
             visual,
             rect,
@@ -483,11 +478,18 @@ impl Drop for EdgeDock {
     }
 }
 
-pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender, mon: &MonitorInfo, visible: bool) {
+fn with_dock<R>(f: impl FnOnce(&mut Option<EdgeDock>) -> R) -> Option<R> {
     if BUSY.get() {
-        return;
+        return None;
     }
-    DOCK.with_borrow_mut(|slot| match slot.as_mut() {
+    BUSY.set(true);
+    let r = DOCK.with_borrow_mut(f);
+    BUSY.set(false);
+    Some(r)
+}
+
+pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender, mon: &MonitorInfo, visible: bool) {
+    with_dock(|slot| match slot.as_mut() {
         Some(dock) => dock.update(cfg, dev, tx, mon, visible),
         None => match EdgeDock::new(cfg, dev, tx, mon, visible) {
             Ok(dock) => *slot = Some(dock),
@@ -497,10 +499,7 @@ pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender, mon: &MonitorInf
 }
 
 pub fn on_tray_changed() {
-    if BUSY.get() {
-        return;
-    }
-    DOCK.with_borrow_mut(|slot| {
+    with_dock(|slot| {
         let Some(dock) = slot.as_mut() else { return };
         if dock.popup.as_ref().is_some_and(|p| p.which == Which::Tray) {
             dock.tray.refresh(&dock.dev);
@@ -510,10 +509,7 @@ pub fn on_tray_changed() {
 }
 
 pub fn shutdown() {
-    if BUSY.get() {
-        return;
-    }
-    DOCK.with_borrow_mut(|slot| {
+    with_dock(|slot| {
         drop(slot.take());
     });
 }
